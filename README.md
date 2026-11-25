@@ -1,5 +1,9 @@
 # agentgw: agent control plane gateway
 
+[![CI](https://github.com/DevOpsArchaeologist/agent-control-plane/actions/workflows/ci.yml/badge.svg)](https://github.com/DevOpsArchaeologist/agent-control-plane/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-yellow.svg)](https://www.conventionalcommits.org/en/v1.0.0/)
+
 `agentgw` sits between AI agents and the models, MCP tools and peer agents
 they call. Other gateways work on single requests. `agentgw` works on the
 **agent run**: one task that can make dozens of LLM calls, tool calls and
@@ -27,6 +31,7 @@ none of them tracks one run across LLM, tool and agent-to-agent hops.
 | Idempotent tool calls | Tools listed in `side_effect_tools` are cached per run by tool and arguments. A retry gets the stored result, so an email is not sent twice. |
 | A2A delegation | The peer joins the caller's run one level deeper and shares its budget. Agents not delegated into a run cannot use its ID. |
 | Model routing | Requests to self-hosted models stick to one pod per run (rendezvous hashing) to keep KV-cache prefix hits. Pods are found through a headless Service DNS name. Failing backends are skipped for 30 seconds, then the fallback model is tried. |
+| Context-window handling | When a run's prompt outgrows a model, the gateway tries a fallback model with a larger window, or (opt-in `context_overflow: trim`) drops the oldest turns while keeping the system prompt, the latest message and tool-call pairs intact. If nothing fits, the agent gets OpenAI's `context_length_exceeded` error so its framework can compact the history. Overflows never halt the run. |
 | PII redaction | Emails, SSNs and Luhn-valid card numbers are masked before prompts reach models marked `external`. |
 | Ledger | Append-only JSON Lines (stdout or file) recording every call, denial, halt and approval, with tokens, cost and latency. |
 | Admin API | `GET /runs`, `GET /runs/{id}` (state and recent events), `POST /runs/{id}/halt`, approvals, and Prometheus `/metrics`. |
@@ -34,7 +39,7 @@ none of them tracks one run across LLM, tool and agent-to-agent hops.
 ## Quick start
 
 ```bash
-make check                       # gofmt, go vet, race tests
+make check                       # lint, race tests, vulnerability scan
 make build
 export SUPPORT_AGENT_KEY=... BILLING_AGENT_KEY=... AGENTGW_ADMIN_TOKEN=...
 ./bin/agentgw -config examples/agentgw.yaml
@@ -94,3 +99,19 @@ internal/admin       operator API and metrics
 4. KV-cache-aware routing with the Gateway API Inference Extension
 5. Replaying past traffic from the ledger against a candidate model
 6. OpenTelemetry GenAI spans
+
+Design decisions are recorded in [`docs/adr/`](docs/adr/).
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the
+development workflow, Conventional Commits and DCO sign-off. All
+participants follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Security
+
+Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
