@@ -46,3 +46,13 @@ func TestValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestExampleConfigIsValid(t *testing.T) {
+	c, err := Load("../../examples/agentgw.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Agents) == 0 || len(c.Models) == 0 {
+		t.Fatal("example config should define agents and models")
+	}
+}

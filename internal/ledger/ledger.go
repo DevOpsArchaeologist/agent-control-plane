@@ -14,6 +14,8 @@ import (
 // Event types.
 const (
 	LLMCall          = "llm.call"
+	ContextTrimmed   = "llm.context_trimmed"
+	ContextOverflow  = "llm.context_overflow"
 	ToolCall         = "tool.call"
 	ToolDedup        = "tool.dedup"
 	A2ACall          = "a2a.call"
@@ -107,7 +109,8 @@ func (l *Ledger) Record(e Event) error {
 		e.Time = time.Now().UTC()
 	}
 	l.mu.Lock()
-	t := append(l.recent[e.RunID], e)
+	t := l.recent[e.RunID]
+	t = append(t, e)
 	if len(t) > l.maxTail {
 		t = t[len(t)-l.maxTail:]
 	}
@@ -163,7 +166,7 @@ type FileSink struct {
 
 // NewFileSink opens path for appending.
 func NewFileSink(path string) (*FileSink, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: path from operator config
 	if err != nil {
 		return nil, err
 	}

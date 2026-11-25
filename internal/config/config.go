@@ -28,7 +28,7 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 
 // MarshalJSON renders the duration as a string such as "30s".
 func (d Duration) MarshalJSON() ([]byte, error) {
-	return []byte(`"` + d.Duration.String() + `"`), nil
+	return []byte(`"` + d.String() + `"`), nil
 }
 
 // Config is the root configuration document.
@@ -137,17 +137,23 @@ type ToolPolicy struct {
 
 // Model is a logical model name agents request, mapped to backends.
 type Model struct {
-	Name            string     `yaml:"name"`
-	UpstreamModel   string     `yaml:"upstream_model"`
-	Backends        []string   `yaml:"backends"`
-	Discovery       *Discovery `yaml:"discovery"`
-	Affinity        string     `yaml:"affinity"` // "run" (default) or "none"
-	APIKeyEnv       string     `yaml:"api_key_env"`
-	Fallback        string     `yaml:"fallback"`
-	Timeout         Duration   `yaml:"timeout"`
-	External        bool       `yaml:"external"`
-	PriceInputPerM  float64    `yaml:"price_input_per_m"`
-	PriceOutputPerM float64    `yaml:"price_output_per_m"`
+	Name          string     `yaml:"name"`
+	UpstreamModel string     `yaml:"upstream_model"`
+	Backends      []string   `yaml:"backends"`
+	Discovery     *Discovery `yaml:"discovery"`
+	Affinity      string     `yaml:"affinity"` // "run" (default) or "none"
+	APIKeyEnv     string     `yaml:"api_key_env"`
+	Fallback      string     `yaml:"fallback"`
+	Timeout       Duration   `yaml:"timeout"`
+	External      bool       `yaml:"external"`
+	// ContextWindow is the model's context size in tokens (0 = unknown;
+	// the gateway then relies on the backend's error).
+	ContextWindow int `yaml:"context_window"`
+	// ContextOverflow is what to do when a prompt does not fit: "fallback"
+	// (default) tries the next model; "trim" first drops the oldest turns.
+	ContextOverflow string  `yaml:"context_overflow"`
+	PriceInputPerM  float64 `yaml:"price_input_per_m"`
+	PriceOutputPerM float64 `yaml:"price_output_per_m"`
 }
 
 // Discovery resolves backends from DNS, e.g. a Kubernetes headless Service,
@@ -180,7 +186,8 @@ type A2APeer struct {
 
 // Load reads, defaults and validates a config file.
 func Load(path string) (*Config, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // G304: path is the operator's -config flag
+
 	if err != nil {
 		return nil, err
 	}
@@ -236,6 +243,9 @@ func (c *Config) applyDefaults() {
 		if m.Timeout.Duration == 0 {
 			m.Timeout.Duration = 5 * time.Minute
 		}
+		if m.ContextOverflow == "" {
+			m.ContextOverflow = "fallback"
+		}
 		if m.Discovery != nil {
 			if m.Discovery.Scheme == "" {
 				m.Discovery.Scheme = "http"
@@ -285,6 +295,12 @@ func (c *Config) validate() error {
 		}
 		if m.Affinity != "run" && m.Affinity != "none" {
 			return fmt.Errorf("model %q: affinity must be run or none", m.Name)
+		}
+		if m.ContextOverflow != "fallback" && m.ContextOverflow != "trim" {
+			return fmt.Errorf("model %q: context_overflow must be fallback or trim", m.Name)
+		}
+		if m.ContextWindow < 0 {
+			return fmt.Errorf("model %q: context_window must not be negative", m.Name)
 		}
 	}
 	for _, m := range c.Models {
