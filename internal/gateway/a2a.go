@@ -1,0 +1,132 @@
+package gateway
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"agentgw/internal/governor"
+	"agentgw/internal/ledger"
+	"agentgw/internal/policy"
+	"agentgw/internal/runctx"
+)
+
+// a2aGoverned are the A2A methods that start work on the peer. Polling and
+// cancellation (tasks/get, tasks/cancel, ...) are forwarded but not counted
+// as steps, so polling does not trip loop detection.
+var a2aGoverned = map[string]bool{"message/send": true, "message/stream": true}
+
+// handleA2A proxies a call to a peer agent. Governed calls admit the peer
+// into the caller's run one level deeper, so the peer's own LLM and tool
+// calls through the gateway share the run's budget and audit trail.
+func (s *Server) handleA2A(w http.ResponseWriter, r *http.Request) {
+	c := s.identify(w, r)
+	if c == nil {
+		return
+	}
+	name := r.PathValue("peer")
+	peer, ok := s.peers[name]
+	if !ok {
+		httpError(w, http.StatusNotFound, "unknown_peer", "unknown A2A peer "+strconv.Quote(name))
+		return
+	}
+	if !policy.Peer(c.agent, name) {
+		s.record(c, ledger.Event{Type: ledger.PolicyDeny, Target: name, Reason: "a2a peer not allowed"})
+		httpError(w, http.StatusForbidden, "policy_denied", "agent "+c.agent.ID+" may not delegate to "+name)
+		return
+	}
+
+	var body []byte
+	var req rpcRequest
+	governed := false
+	if r.Method == http.MethodPost {
+		var err error
+		if body, err = readBody(r); err != nil {
+			httpError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		if json.Unmarshal(body, &req) == nil && a2aGoverned[req.Method] {
+			governed = true
+		}
+	}
+
+	depth := c.depth + 1
+	step := 0
+	fp := ""
+	if governed {
+		if lim := s.gov.Limits(c.rc.RunID); lim.MaxDelegationDepth > 0 && depth > lim.MaxDelegationDepth {
+			s.record(c, ledger.Event{Type: ledger.PolicyDeny, Target: name, Reason: "delegation depth limit",
+				Detail: map[string]any{"depth": depth, "max": lim.MaxDelegationDepth}})
+			rpcError(w, req.ID, rpcPolicyDenied, "delegation depth limit exceeded", map[string]any{"depth": depth})
+			return
+		}
+		fp = governor.Fingerprint("a2a", name, req.Method, req.Params)
+		var warn string
+		var err error
+		step, warn, err = s.gov.Begin(c.rc.RunID, governor.A2A, fp)
+		if err != nil {
+			if s.halted(c, err, name) {
+				rpcError(w, req.ID, rpcRunHalted, err.Error(), map[string]any{"run_id": c.rc.RunID})
+			} else {
+				rpcError(w, req.ID, -32603, err.Error(), nil)
+			}
+			return
+		}
+		w.Header().Set(HeaderStep, strconv.Itoa(step))
+		if warn != "" {
+			w.Header().Set(HeaderWarning, warn)
+			s.record(c, ledger.Event{Type: ledger.LoopWarn, Step: step, Target: name, Reason: warn})
+		}
+		s.gov.Delegate(c.rc.RunID, name, depth)
+	}
+
+	u := strings.TrimRight(peer.URL, "/")
+	if rest := r.PathValue("rest"); rest != "" {
+		u += "/" + rest
+	}
+	if r.URL.RawQuery != "" {
+		u += "?" + r.URL.RawQuery
+	}
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	out, err := http.NewRequestWithContext(r.Context(), r.Method, u, rd)
+	if err != nil {
+		httpError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	out.Header = outboundHeaders(r.Header)
+	if v := envHeader(peer.AuthHeaderEnv); v != "" {
+		out.Header.Set("Authorization", v)
+	}
+	c.rc.Propagate(out.Header)
+	out.Header.Set(runctx.HeaderDepth, strconv.Itoa(depth))
+	out.Header.Set(runctx.HeaderParentAgent, c.agent.ID)
+
+	start := time.Now()
+	resp, err := s.client.Do(out)
+	if err != nil {
+		if governed {
+			s.record(c, ledger.Event{Type: ledger.A2ACall, Step: step, Target: name, Fingerprint: fp,
+				LatencyMS: time.Since(start).Milliseconds(), Status: "error", Reason: err.Error()})
+			s.complete(c, governor.Usage{}, true)
+		}
+		rpcError(w, req.ID, rpcUpstreamError, "peer agent unreachable", nil)
+		return
+	}
+	defer resp.Body.Close()
+	copyResponseHeaders(w.Header(), resp.Header)
+	w.WriteHeader(resp.StatusCode)
+	_ = stream(w, resp.Body)
+	if governed {
+		s.record(c, ledger.Event{Type: ledger.A2ACall, Step: step, Target: name, Fingerprint: fp,
+			LatencyMS: time.Since(start).Milliseconds(), Status: strconv.Itoa(resp.StatusCode),
+			Detail: map[string]any{"method": req.Method, "depth": depth}})
+		s.complete(c, governor.Usage{}, resp.StatusCode >= 400)
+	}
+}

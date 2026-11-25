@@ -1,0 +1,131 @@
+// Command agentgw is an agent control plane gateway: it proxies LLM, MCP and
+// A2A traffic and governs each agent run (budgets, loops, policy, audit).
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"agentgw/internal/admin"
+	"agentgw/internal/config"
+	"agentgw/internal/gateway"
+	"agentgw/internal/governor"
+	"agentgw/internal/ledger"
+	"agentgw/internal/router"
+	"agentgw/internal/runctx"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "agentgw:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfgPath := flag.String("config", "agentgw.yaml", "path to config file")
+	flag.Parse()
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	auth, err := runctx.NewAuthenticator(cfg)
+	if err != nil {
+		return err
+	}
+
+	var sink ledger.Sink = &ledger.StdoutSink{}
+	if p := cfg.Ledger.Path; p != "" && p != "stdout" {
+		if sink, err = ledger.NewFileSink(p); err != nil {
+			return fmt.Errorf("open ledger: %w", err)
+		}
+	}
+	led := ledger.New(sink)
+	defer led.Close()
+
+	token := ""
+	if cfg.AdminTokenEnv != "" {
+		token = os.Getenv(cfg.AdminTokenEnv)
+	}
+	if token == "" && !isLoopback(cfg.AdminListen) {
+		return fmt.Errorf("admin_listen %q is not loopback; set admin_token_env to a non-empty variable", cfg.AdminListen)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	gov := governor.New(cfg)
+	rt := router.New(cfg)
+	rt.Start(ctx, log)
+
+	gw := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           gateway.New(cfg, auth, gov, led, rt, log).Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	adm := &http.Server{
+		Addr:              cfg.AdminListen,
+		Handler:           admin.New(gov, led, token).Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				for _, id := range gov.Sweep() {
+					led.Forget(id)
+				}
+			}
+		}
+	}()
+
+	errc := make(chan error, 2)
+	for _, srv := range []*http.Server{gw, adm} {
+		go func(srv *http.Server) {
+			log.Info("listening", "addr", srv.Addr)
+			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errc <- err
+			}
+		}(srv)
+	}
+
+	select {
+	case <-ctx.Done():
+	case err := <-errc:
+		return err
+	}
+	log.Info("shutting down")
+	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_ = gw.Shutdown(sctx)
+	_ = adm.Shutdown(sctx)
+	return nil
+}
+
+func isLoopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

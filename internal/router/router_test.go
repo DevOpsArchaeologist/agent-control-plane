@@ -1,0 +1,69 @@
+package router
+
+import (
+	"context"
+	"testing"
+
+	"agentgw/internal/config"
+)
+
+func newRouter(t *testing.T, y string) *Router {
+	t.Helper()
+	c, err := config.Parse([]byte(y))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(c)
+}
+
+const cfg = `
+auth: {mode: header}
+models:
+  - name: m
+    backends: [http://a/v1, http://b/v1, http://c/v1]
+`
+
+func TestRunAffinityIsStable(t *testing.T) {
+	r := newRouter(t, cfg)
+	first := r.Candidates("m", "run_1")[0]
+	for i := 0; i < 20; i++ {
+		if got := r.Candidates("m", "run_1")[0]; got != first {
+			t.Fatalf("affinity broke: %s vs %s", got, first)
+		}
+	}
+	spread := map[string]bool{}
+	for i := 0; i < 50; i++ {
+		spread[r.Candidates("m", "run_"+string(rune('A'+i)))[0]] = true
+	}
+	if len(spread) < 2 {
+		t.Fatal("runs should spread across backends")
+	}
+}
+
+func TestMarkDownMovesBackendLast(t *testing.T) {
+	r := newRouter(t, cfg)
+	first := r.Candidates("m", "run_1")[0]
+	r.MarkDown("m", first)
+	c := r.Candidates("m", "run_1")
+	if c[0] == first || c[len(c)-1] != first {
+		t.Fatalf("down backend should be last: %v", c)
+	}
+}
+
+func TestDiscovery(t *testing.T) {
+	r := newRouter(t, `
+auth: {mode: header}
+models:
+  - name: m
+    discovery: {dns: vllm-headless, port: 8000, path: /v1}
+`)
+	r.lookup = func(context.Context, string) ([]string, error) { return []string{"10.0.0.2", "fd00::1"}, nil }
+	if err := r.refresh(context.Background(), r.models["m"]); err != nil {
+		t.Fatal(err)
+	}
+	got := r.Candidates("m", "x")
+	want := map[string]bool{"http://10.0.0.2:8000/v1": true, "http://[fd00::1]:8000/v1": true}
+	if len(got) != 2 || !want[got[0]] || !want[got[1]] {
+		t.Fatalf("got %v", got)
+	}
+}
