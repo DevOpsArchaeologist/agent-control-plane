@@ -3,6 +3,7 @@
 package runctx
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"agentgw/internal/authn"
 	"agentgw/internal/config"
 )
 
@@ -31,49 +33,78 @@ var validID = regexp.MustCompile(`^[A-Za-z0-9._:\-]{1,128}$`)
 
 // Context identifies one hop of an agent run.
 type Context struct {
-	RunID       string
-	AgentID     string
-	UserID      string
-	ParentAgent string
-	Depth       int
-	TraceParent string
-	NewRun      bool
+	RunID   string
+	AgentID string
+	UserID  string
+	// UserVerified is set when UserID comes from a verified user token
+	// rather than the unauthenticated X-Agent-User header.
+	UserVerified bool
+	ParentAgent  string
+	Depth        int
+	TraceParent  string
+	NewRun       bool
 }
 
-// ErrUnauthenticated is returned when the caller cannot be identified.
-var ErrUnauthenticated = errors.New("unauthenticated")
+// Errors returned by Authenticator.Agent.
+var (
+	// ErrUnauthenticated means the credentials are missing or invalid.
+	ErrUnauthenticated = errors.New("unauthenticated")
+	// ErrUnknownAgent means valid credentials map to no configured agent.
+	ErrUnknownAgent = errors.New("credentials do not match a configured agent")
+	// ErrIdentityUnavailable means tokens cannot be checked right now.
+	ErrIdentityUnavailable = errors.New("identity provider unavailable")
+)
 
 // Authenticator resolves the calling agent.
 type Authenticator struct {
 	mode string
+	cfg  *config.Config
 	keys map[[32]byte]string // sha256(key) -> agent id
+	jwt  *authn.Verifier
 }
 
 // NewAuthenticator builds an authenticator from config. API keys are read
-// from the environment variables named in config.
+// from the environment variables named in config; JWT signing keys are
+// fetched from the issuers on first use.
 func NewAuthenticator(c *config.Config) (*Authenticator, error) {
-	a := &Authenticator{mode: c.Auth.Mode, keys: map[[32]byte]string{}}
-	if c.Auth.Mode != "api_key" {
-		return a, nil
-	}
-	for _, ag := range c.Agents {
-		k := os.Getenv(ag.APIKeyEnv)
-		if k == "" {
-			return nil, errors.New("agent " + ag.ID + ": env " + ag.APIKeyEnv + " is empty")
+	a := &Authenticator{mode: c.Auth.Mode, cfg: c, keys: map[[32]byte]string{}}
+	switch c.Auth.Mode {
+	case "jwt":
+		a.jwt = authn.New(c.Auth.JWT.Issuers, nil)
+	case "api_key":
+		for _, ag := range c.Agents {
+			k := os.Getenv(ag.APIKeyEnv)
+			if k == "" {
+				return nil, errors.New("agent " + ag.ID + ": env " + ag.APIKeyEnv + " is empty")
+			}
+			a.keys[sha256.Sum256([]byte(k))] = ag.ID
 		}
-		a.keys[sha256.Sum256([]byte(k))] = ag.ID
 	}
 	return a, nil
 }
 
 // Agent returns the authenticated agent ID for a request.
 func (a *Authenticator) Agent(r *http.Request) (string, error) {
-	if a.mode == "header" {
+	switch a.mode {
+	case "header":
 		id := r.Header.Get(HeaderAgentID)
 		if !validID.MatchString(id) {
 			return "", ErrUnauthenticated
 		}
 		return id, nil
+	case "jwt":
+		id, err := a.jwt.Verify(r.Context(), bearer(r))
+		if errors.Is(err, authn.ErrUnavailable) {
+			return "", ErrIdentityUnavailable
+		}
+		if err != nil {
+			return "", ErrUnauthenticated
+		}
+		ag, ok := a.cfg.AgentBySubject(id.Claim(a.cfg.Auth.JWT.Claim))
+		if !ok {
+			return "", ErrUnknownAgent
+		}
+		return ag.ID, nil
 	}
 	key := bearer(r)
 	if key == "" {
@@ -86,6 +117,14 @@ func (a *Authenticator) Agent(r *http.Request) (string, error) {
 		}
 	}
 	return "", ErrUnauthenticated
+}
+
+// Ready reports whether agent credentials can be checked.
+func (a *Authenticator) Ready(ctx context.Context) error {
+	if a.jwt != nil {
+		return a.jwt.Ready(ctx)
+	}
+	return nil
 }
 
 func bearer(r *http.Request) string {

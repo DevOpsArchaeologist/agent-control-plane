@@ -30,25 +30,34 @@ type model struct {
 	rr       atomic.Uint64
 }
 
-// Router holds backend state for every configured model.
+// Router holds backend state for every configured chat model and service.
+// The two live in separate namespaces, so a service can never be requested
+// as a chat model or the reverse.
 type Router struct {
-	models map[string]*model
-	now    func() time.Time
-	lookup func(ctx context.Context, host string) ([]string, error)
+	models   map[string]*model
+	services map[string]*model
+	now      func() time.Time
+	lookup   func(ctx context.Context, host string) ([]string, error)
 }
 
 // New builds a router from config. Static backends are used until DNS
 // discovery (if configured) returns results.
 func New(cfg *config.Config) *Router {
-	r := &Router{models: map[string]*model{}, now: time.Now, lookup: net.DefaultResolver.LookupHost}
+	r := &Router{models: map[string]*model{}, services: map[string]*model{},
+		now: time.Now, lookup: net.DefaultResolver.LookupHost}
 	for _, m := range cfg.Models {
-		r.models[m.Name] = &model{
-			cfg:      m,
-			backends: trimAll(m.Backends),
-			down:     map[string]time.Time{},
-		}
+		r.models[m.Name] = newEntry(m, m.Backends)
+	}
+	for _, sv := range cfg.Services {
+		r.services[sv.Name] = newEntry(config.Model{
+			Name: sv.Name, Affinity: sv.Affinity, Discovery: sv.Discovery,
+		}, sv.Backends)
 	}
 	return r
+}
+
+func newEntry(cfg config.Model, backends []string) *model {
+	return &model{cfg: cfg, backends: trimAll(backends), down: map[string]time.Time{}}
 }
 
 func trimAll(in []string) []string {
@@ -61,7 +70,14 @@ func trimAll(in []string) []string {
 
 // Start runs DNS discovery loops until ctx is canceled.
 func (r *Router) Start(ctx context.Context, log *slog.Logger) {
+	all := make([]*model, 0, len(r.models)+len(r.services))
 	for _, m := range r.models {
+		all = append(all, m)
+	}
+	for _, m := range r.services {
+		all = append(all, m)
+	}
+	for _, m := range all {
 		if m.cfg.Discovery == nil {
 			continue
 		}
@@ -113,10 +129,20 @@ func (r *Router) Model(name string) (config.Model, bool) {
 	return m.cfg, true
 }
 
-// Candidates returns backend base URLs to try in order for a run.
+// Candidates returns a chat model's backend base URLs, in the order to try
+// them for a run.
 func (r *Router) Candidates(name, runID string) []string {
-	m, ok := r.models[name]
-	if !ok {
+	return r.candidates(r.models[name], runID)
+}
+
+// ServiceCandidates returns a service's backend base URLs, in the order to
+// try them for a run.
+func (r *Router) ServiceCandidates(name, runID string) []string {
+	return r.candidates(r.services[name], runID)
+}
+
+func (r *Router) candidates(m *model, runID string) []string {
+	if m == nil {
 		return nil
 	}
 	m.mu.RLock()
@@ -142,10 +168,14 @@ func (r *Router) Candidates(name, runID string) []string {
 	return bs
 }
 
-// MarkDown deprioritises a backend for Cooldown.
-func (r *Router) MarkDown(name, backend string) {
-	m, ok := r.models[name]
-	if !ok {
+// MarkDown deprioritises a chat model backend for Cooldown.
+func (r *Router) MarkDown(name, backend string) { r.markDown(r.models[name], backend) }
+
+// MarkServiceDown deprioritises a service backend for Cooldown.
+func (r *Router) MarkServiceDown(name, backend string) { r.markDown(r.services[name], backend) }
+
+func (r *Router) markDown(m *model, backend string) {
+	if m == nil {
 		return
 	}
 	m.mu.Lock()

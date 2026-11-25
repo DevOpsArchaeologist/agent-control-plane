@@ -148,7 +148,7 @@ func (s *Server) chatModel(w http.ResponseWriter, ctx context.Context, cc *chatC
 	est := estimateTokens(req)
 	trimmed := false
 	if mm.ContextWindow > 0 && est > promptBudget(mm.ContextWindow, req) {
-		if !s.fitContext(cc, mm, req, mm.ContextWindow, est) {
+		if !s.fitContext(ctx, cc, mm, req, mm.ContextWindow, est) {
 			return overflow, est
 		}
 		trimmed = true
@@ -161,8 +161,8 @@ func (s *Server) chatModel(w http.ResponseWriter, ctx context.Context, cc *chatC
 		if res.overflow {
 			// Trim once using the limit the backend reported, then give up
 			// on this model.
-			if trimmed || mm.ContextOverflow != "trim" || res.limit == 0 ||
-				!s.fitContext(cc, mm, req, res.limit, est) {
+			if trimmed || mm.ContextOverflow == "fallback" || res.limit == 0 ||
+				!s.fitContext(ctx, cc, mm, req, res.limit, est) {
 				return overflow, est
 			}
 			trimmed = true
@@ -210,12 +210,21 @@ func (s *Server) buildRequest(cc *chatCall, mm config.Model) map[string]any {
 	return req
 }
 
-// fitContext trims req to fit window when the model allows it.
-func (s *Server) fitContext(cc *chatCall, mm config.Model, req map[string]any, window, est int) bool {
-	if mm.ContextOverflow != "trim" {
+// fitContext makes req fit window when the model allows it: by summarizing
+// the oldest turns ("summarize", falling back to trimming if the summarizer
+// fails) or by trimming them ("trim").
+func (s *Server) fitContext(ctx context.Context, cc *chatCall, mm config.Model, req map[string]any, window, est int) bool {
+	budget := promptBudget(window, req)
+	switch mm.ContextOverflow {
+	case "summarize":
+		if s.summarizeToFit(ctx, cc, mm, req, budget, window, est) {
+			return true
+		}
+	case "trim":
+	default:
 		return false
 	}
-	removed, ok := trimToFit(req, promptBudget(window, req))
+	removed, ok := trimToFit(req, budget)
 	if !ok {
 		return false
 	}

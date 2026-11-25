@@ -158,9 +158,9 @@ func TestMembershipAndDelegation(t *testing.T) {
 		t.Fatalf("undelegated agent must be rejected, got %v", err)
 	}
 	g.Delegate("r1", "b", 1)
-	d, err := g.Enter(rc("r1", "b"))
-	if err != nil || d != 1 {
-		t.Fatalf("delegated agent: depth %d err %v", d, err)
+	e, err := g.Enter(rc("r1", "b"))
+	if err != nil || e.Depth != 1 {
+		t.Fatalf("delegated agent: depth %d err %v", e.Depth, err)
 	}
 	g.Delegate("r1", "c", 2)
 	if _, err := g.Enter(rc("r1", "c")); !errors.Is(err, ErrDepth) {

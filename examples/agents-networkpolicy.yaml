@@ -1,0 +1,48 @@
+# Agents accept traffic only from agentgw, and send traffic only to agentgw
+# and DNS. With agentgw's own policy, this blocks direct agent-to-agent calls
+# and direct calls to model servers or tools from agent pods.
+#
+# Add a rule that admits your ingress controller to the entry agent (for
+# example the orchestrator), which receives user requests.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agents-via-agentgw-only
+  namespace: agents
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: agentgw
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: agentgw
+      ports:
+        - port: 8080
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: agentgw
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: agentgw
+      ports:
+        - port: 8080
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

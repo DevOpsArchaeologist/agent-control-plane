@@ -28,8 +28,10 @@ type fakeLLM struct {
 	// maxContext, when set, makes the backend reject prompts larger than
 	// this many tokens (estimated as message JSON bytes / 4) the way vLLM does.
 	maxContext int
-	mu         sync.Mutex
-	bodies     []map[string]any
+	// reply is the assistant message content (default "ok").
+	reply  string
+	mu     sync.Mutex
+	bodies []map[string]any
 }
 
 func newFakeLLM(t *testing.T, status int) *fakeLLM {
@@ -59,7 +61,14 @@ func newFakeLLM(t *testing.T, status int) *fakeLLM {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"model":%q,"choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":1000,"completion_tokens":500}}`, body["model"])
+		reply := f.reply
+		if reply == "" {
+			reply = "ok"
+		}
+		out, _ := json.Marshal(map[string]any{"model": body["model"],
+			"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": reply}}},
+			"usage":   map[string]any{"prompt_tokens": 1000, "completion_tokens": 500}})
+		_, _ = w.Write(out)
 	}))
 	t.Cleanup(f.srv.Close)
 	return f

@@ -82,10 +82,19 @@ func run() error {
 		Handler:           gateway.New(cfg, auth, gov, led, rt, log).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	adminServer := admin.New(gov, led, token)
 	adm := &http.Server{
 		Addr:              cfg.AdminListen,
-		Handler:           admin.New(gov, led, token).Handler(),
+		Handler:           adminServer.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+	}
+	servers := []*http.Server{gw, adm}
+	if cfg.MetricsListen != "" {
+		servers = append(servers, &http.Server{
+			Addr:              cfg.MetricsListen,
+			Handler:           adminServer.MetricsHandler(),
+			ReadHeaderTimeout: 10 * time.Second,
+		})
 	}
 
 	go func() {
@@ -103,8 +112,8 @@ func run() error {
 		}
 	}()
 
-	errc := make(chan error, 2)
-	for _, srv := range []*http.Server{gw, adm} {
+	errc := make(chan error, len(servers))
+	for _, srv := range servers {
 		go func(srv *http.Server) {
 			log.Info("listening", "addr", srv.Addr)
 			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -121,8 +130,9 @@ func run() error {
 	log.Info("shutting down")
 	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	_ = gw.Shutdown(sctx)
-	_ = adm.Shutdown(sctx)
+	for _, srv := range servers {
+		_ = srv.Shutdown(sctx)
+	}
 	return nil
 }
 
