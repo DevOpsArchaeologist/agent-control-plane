@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -84,9 +85,17 @@ func (s *Server) handleA2A(w http.ResponseWriter, r *http.Request) {
 		s.gov.Delegate(c.rc.RunID, name, depth)
 	}
 
+	// Host and scheme come from operator config. The client controls only
+	// the path suffix, which may not climb out of the peer's base path.
 	u := strings.TrimRight(peer.URL, "/")
 	if rest := r.PathValue("rest"); rest != "" {
-		u += "/" + rest
+		for _, seg := range strings.Split(rest, "/") {
+			if seg == ".." || seg == "." {
+				httpError(w, http.StatusBadRequest, "invalid_path", "path traversal is not allowed")
+				return
+			}
+		}
+		u += "/" + (&url.URL{Path: rest}).EscapedPath()
 	}
 	if r.URL.RawQuery != "" {
 		u += "?" + r.URL.RawQuery
@@ -95,7 +104,7 @@ func (s *Server) handleA2A(w http.ResponseWriter, r *http.Request) {
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
-	out, err := http.NewRequestWithContext(r.Context(), r.Method, u, rd)
+	out, err := http.NewRequestWithContext(r.Context(), r.Method, u, rd) //nolint:gosec // G704: host from config, path checked above
 	if err != nil {
 		httpError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
@@ -109,7 +118,7 @@ func (s *Server) handleA2A(w http.ResponseWriter, r *http.Request) {
 	out.Header.Set(runctx.HeaderParentAgent, c.agent.ID)
 
 	start := time.Now()
-	resp, err := s.client.Do(out)
+	resp, err := s.client.Do(out) //nolint:gosec // G704: host from config, path checked above
 	if err != nil {
 		if governed {
 			s.record(c, ledger.Event{Type: ledger.A2ACall, Step: step, Target: name, Fingerprint: fp,

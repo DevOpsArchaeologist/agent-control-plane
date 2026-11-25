@@ -59,7 +59,7 @@ func trimAll(in []string) []string {
 	return out
 }
 
-// Start runs DNS discovery loops until ctx is cancelled.
+// Start runs DNS discovery loops until ctx is canceled.
 func (r *Router) Start(ctx context.Context, log *slog.Logger) {
 	for _, m := range r.models {
 		if m.cfg.Discovery == nil {
@@ -135,7 +135,7 @@ func (r *Router) Candidates(name, runID string) []string {
 	if m.cfg.Affinity == "run" {
 		sort.SliceStable(bs, func(i, j int) bool { return score(runID, bs[i]) > score(runID, bs[j]) })
 	} else {
-		off := int(m.rr.Add(1) % uint64(len(bs)))
+		off := int(m.rr.Add(1) % uint64(len(bs))) //nolint:gosec // G115: result < len(bs)
 		bs = append(bs[off:], bs[:off]...)
 	}
 	sort.SliceStable(bs, func(i, j int) bool { return !down[bs[i]] && down[bs[j]] })
