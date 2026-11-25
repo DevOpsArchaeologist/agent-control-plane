@@ -1,0 +1,102 @@
+suite: deployment
+templates:
+  - deployment.yaml
+  - configmap.yaml
+values:
+  - ./values/base.yaml
+tests:
+  - it: runs one hardened, non-root replica of the chart's image version
+    template: deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/devopsarchaeologist/agentgw:0.1.0
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+          value: false
+      - contains:
+          path: spec.template.spec.containers[0].securityContext.capabilities.drop
+          content: ALL
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: ["-config", "/etc/agentgw/agentgw.yaml"]
+  - it: pins the image by digest when one is given
+    template: deployment.yaml
+    set:
+      image.digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/devopsarchaeologist/agentgw@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  - it: probes liveness and readiness separately
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /healthz
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /readyz
+  - it: rolls the pod when the configuration changes
+    template: deployment.yaml
+    asserts:
+      - exists:
+          path: spec.template.metadata.annotations["checksum/config"]
+  - it: never runs two pods at once on rollout, because run state is in memory
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+  - it: refuses more than one replica until run state is shared
+    template: deployment.yaml
+    set:
+      replicaCount: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: replicaCount
+  - it: reads the admin token from an existing secret
+    template: deployment.yaml
+    set:
+      admin.existingSecret: agentgw-admin
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AGENTGW_ADMIN_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: agentgw-admin
+                key: token
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: admin
+            containerPort: 9090
+            protocol: TCP
+  - it: takes model and tool credentials from secrets
+    template: deployment.yaml
+    set:
+      envFrom:
+        - secretRef:
+            name: agentgw-credentials
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].envFrom
+          content:
+            secretRef:
+              name: agentgw-credentials

@@ -1,0 +1,58 @@
+suite: configmap
+templates:
+  - configmap.yaml
+values:
+  - ./values/base.yaml
+tests:
+  - it: manages listen addresses and keeps the admin API on localhost without a token
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - matchRegex:
+          path: data["agentgw.yaml"]
+          pattern: '(?m)^listen: \W?:8080\W?$'
+      - matchRegex:
+          path: data["agentgw.yaml"]
+          pattern: '(?m)^admin_listen: \W?127\.0\.0\.1:9090\W?$'
+      - matchRegex:
+          path: data["agentgw.yaml"]
+          pattern: '(?m)^metrics_listen: \W?:9091\W?$'
+      - notMatchRegex:
+          path: data["agentgw.yaml"]
+          pattern: admin_token_env
+  - it: exposes the admin API only with a token secret
+    set:
+      admin.existingSecret: agentgw-admin
+    asserts:
+      - matchRegex:
+          path: data["agentgw.yaml"]
+          pattern: '(?m)^admin_listen: \W?:9090\W?$'
+      - matchRegex:
+          path: data["agentgw.yaml"]
+          pattern: '(?m)^admin_token_env: AGENTGW_ADMIN_TOKEN$'
+  - it: overrides listen addresses set in config
+    set:
+      config.listen: ":1234"
+      metrics.enabled: false
+    asserts:
+      - matchRegex:
+          path: data["agentgw.yaml"]
+          pattern: '(?m)^listen: \W?:8080\W?$'
+      - notMatchRegex:
+          path: data["agentgw.yaml"]
+          pattern: metrics_listen
+  - it: passes the gateway configuration through
+    set:
+      config.agents:
+        - id: support
+          jwt_subject: system:serviceaccount:agents:support
+    asserts:
+      - matchRegex:
+          path: data["agentgw.yaml"]
+          pattern: "jwt_subject: system:serviceaccount:agents:support"
+  - it: explains how to find the cluster's OIDC issuer when none is set
+    set:
+      config.auth.jwt.issuers: []
+    asserts:
+      - failedTemplate:
+          errorPattern: aws eks describe-cluster

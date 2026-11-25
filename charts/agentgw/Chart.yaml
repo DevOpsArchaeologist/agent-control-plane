@@ -1,0 +1,16 @@
+apiVersion: v2
+name: agentgw
+description: Agent control plane gateway with per-run budgets, loop detection, tool policy and audit for LLM, MCP and A2A traffic.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/DevOpsArchaeologist/agent-control-plane
+sources:
+  - https://github.com/DevOpsArchaeologist/agent-control-plane
+keywords: [ai, agents, llm, mcp, a2a, gateway, governance]
+maintainers:
+  - name: DevOpsArchaeologist
+    url: https://github.com/DevOpsArchaeologist
+annotations:
+  artifacthub.io/license: Apache-2.0

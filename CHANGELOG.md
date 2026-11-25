@@ -22,11 +22,42 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the oldest turns, and OpenAI's `context_length_exceeded` error when nothing
   fits. Overflows no longer halt a run.
 - `-version` flag.
+- JWT authentication for agents (`auth.mode: jwt`), designed for projected
+  Kubernetes service-account tokens verified against the EKS OIDC issuer.
+- End-user token verification (`user_auth`): runs are bound to one verified
+  user, delegated agents inherit it, and the unverified `X-Agent-User`
+  header is ignored.
+- `/readyz`, which fails while signing keys cannot be fetched.
+- `metrics_listen`: a separate, unauthenticated, read-only metrics listener.
+- Helm chart (`charts/agentgw`) with helm-unittest tests, a values schema,
+  and signed OCI publishing on release.
+- Property-based tests (rapid) and a fuzz target for token verification.
+- Governed inference services (`services`, `POST /services/<name>/<path>`)
+  for non-chat NIMs: document parsing (multipart), OCR, page and table
+  detection, embeddings and reranking. Default-deny per agent, path
+  allow-lists, per-call pricing, failover, run budgets and loop detection.
+- `context_overflow: summarize`: a summarizer model compresses the oldest
+  turns; falls back to trimming if the summarizer fails. Summary cost is
+  charged to the run.
+- Amazon Cognito machine-to-machine tokens: `audience_claim: client_id` and
+  `required_scopes` (read from `scope` or `scp`).
+- Examples: an NVIDIA NIM stack (`examples/nvidia-nim-values.yaml`) and a
+  NetworkPolicy that lets agents talk only through agentgw.
+
+### Fixed
+
+- Trimming reserved space for an empty note, so a trimmed prompt could
+  exceed its budget by the size of the note. Found by a property test.
 - Community files, CI, security scanning and release automation.
 
 ### Security
 
 - The A2A proxy rejects `.` and `..` path segments.
 - The ledger file is created with mode 0600.
+- Only asymmetric JWT algorithms are accepted; `none` and HMAC key-confusion
+  tokens are rejected. Tokens larger than 16 KB are rejected before parsing.
+- Key refetches for unknown key IDs are rate-limited per issuer, so forged
+  tokens cannot make the gateway flood an identity provider.
+- User and agent credentials are never forwarded to MCP servers or peer agents.
 
 [Unreleased]: https://github.com/DevOpsArchaeologist/agent-control-plane/commits/main
