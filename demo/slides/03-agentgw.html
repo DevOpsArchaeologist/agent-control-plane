@@ -1,0 +1,32 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="slides.css"></head>
+<body>
+<div class="k">With agentgw</div>
+<h1>Every model, tool and agent call goes through <em>one governed path</em>.</h1>
+<div class="row" style="align-items:stretch;gap:18px">
+  <div class="col" style="width:250px">
+    <div class="box">People<small>Entra ID &rarr; API gateway</small></div>
+    <div class="box group"><div class="tag">Agent stack</div>
+      <span class="chip">Orchestrator</span><span class="chip">Query refiner</span><span class="chip">Doc parser</span><span class="chip">Text2SQL</span><span class="chip">Summarizer</span>
+      <small style="display:block;color:#9aa5ce;font-size:13px;margin-top:6px">code unchanged: one URL, one run ID header</small></div>
+  </div>
+  <span class="arrow go" style="align-self:center">&rarr;</span>
+  <div class="box core" style="width:300px">
+    <div class="tag" style="color:#ff9e64">agentgw</div>
+    <div class="stage">Verify agent and user identity</div>
+    <div class="stage">Check policy, pin MCP tools</div>
+    <div class="stage">Charge the task budget, stop loops</div>
+    <div class="stage">Route: pinned pod, fallback</div>
+    <div class="stage">Mask PII for hosted models</div>
+    <div class="stage">Record every call</div>
+  </div>
+  <span class="arrow go" style="align-self:center">&rarr;</span>
+  <div class="col" style="flex:1">
+    <div class="box group"><div class="tag">NVIDIA NIM &middot; self-hosted</div>
+      <span class="chip">gpt-oss-120b</span><span class="chip">Nemotron 3.5 Super</span><span class="chip">Nemotron Super 49B</span><br>
+      <span class="chip">Nemotron OCR</span><span class="chip">Page elements</span><span class="chip">Table structure</span></div>
+    <div class="box group"><div class="tag">OpenAI &middot; hosted</div><span class="chip">gpt-5-mini</span></div>
+    <div class="box group"><div class="tag">MCP tools</div><span class="chip">KDB-X</span><span class="chip">Tavily</span></div>
+  </div>
+</div>
+<div class="foot">Policy is reviewed config in Git. Audit ledger and Prometheus metrics for every call. NetworkPolicy keeps agentgw the only path.</div>
+</body></html>

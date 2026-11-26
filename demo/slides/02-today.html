@@ -1,0 +1,28 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="slides.css"></head>
+<body>
+<div class="k">A common design today</div>
+<h1>Each call is checked by a shared policy function. <em>Nobody governs the task.</em></h1>
+<div class="row" style="margin-top:10px">
+  <div class="box">People<small>Entra ID sign-in</small></div><span class="arrow">&rarr;</span>
+  <div class="box">API gateway<small>validates user JWT</small></div><span class="arrow">&rarr;</span>
+  <div class="box">Orchestrator<small>agent A</small></div><span class="arrow">&rarr;</span>
+  <div class="col" style="align-items:center">
+    <div class="box">Internal agent gateway<small>enforces</small></div>
+    <span class="arrow bad">&darr;&uarr;</span>
+    <div class="box bad">Shared Lambda policy<small>caller + target + action &rarr; allow / deny</small></div>
+  </div><span class="arrow">&rarr;</span>
+  <div class="box">Agent B<small>e.g. Text2SQL</small></div>
+</div>
+<div class="row">
+  <div class="box">Cognito<small>one client secret per agent</small></div>
+  <div class="box">LiteLLM<small>&rarr; NIM / vLLM</small></div>
+  <div class="box">Tavily MCP adapter<small>web search egress</small></div>
+  <div class="box">NetworkPolicy<small>no direct pod-to-pod calls</small></div>
+</div>
+<div class="gaps">
+  <span class="gap">The decision never sees the request or the response</span>
+  <span class="gap">No per-task budget or loop detection</span>
+  <span class="gap">An extra network hop on every call</span>
+  <span class="gap">No single record of a whole task</span>
+</div>
+</body></html>

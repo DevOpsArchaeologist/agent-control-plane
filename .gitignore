@@ -8,3 +8,9 @@ testdata/rapid/
 # Personal Claude Code permission settings
 .claude/settings.local.json
 .claude/settings.json
+
+# Demo output and runtime files
+demo/out/
+demo/ledger.jsonl
+demo/gateway.log
+demo/poisoned
