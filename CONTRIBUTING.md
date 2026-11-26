@@ -64,6 +64,32 @@ git commit -s -m "fix(router): ..."
 
 This adds a `Signed-off-by:` line with your name and email.
 
+### Signed commits
+
+Commits to `main` should be signed, so GitHub shows them as Verified.
+SSH signing needs no GPG:
+
+```bash
+git config gpg.format ssh
+git config user.signingkey ~/.ssh/<your-signing-key>.pub
+git config commit.gpgsign true
+```
+
+Then add the public key to GitHub as a **signing key** (Settings, SSH and
+GPG keys, New SSH key, key type "Signing Key").
+
+### License headers
+
+Every source file starts with a copyright and SPDX header. For Go:
+
+```go
+// Copyright 2026 Asis Sethi
+// SPDX-License-Identifier: Apache-2.0
+```
+
+Scripts, the Makefile and the Dockerfile use `#` instead of `//`. Use the
+year the file was created. `make lint` fails if a header is missing.
+
 ## Code guidelines
 
 - Follow [Effective Go](https://go.dev/doc/effective_go) and the

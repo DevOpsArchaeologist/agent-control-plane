@@ -1,3 +1,6 @@
+// Copyright 2026 Asis Sethi
+// SPDX-License-Identifier: Apache-2.0
+
 package router
 
 import (

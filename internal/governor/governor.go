@@ -1,3 +1,6 @@
+// Copyright 2026 Asis Sethi
+// SPDX-License-Identifier: Apache-2.0
+
 // Package governor enforces per-run limits: step, tool-call, token, cost,
 // duration and delegation-depth budgets, runaway-loop detection, human
 // approval gates and idempotent replay of side-effecting tool calls.

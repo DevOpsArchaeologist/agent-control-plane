@@ -10,6 +10,7 @@ linters:
     - copyloopvar
     - errorlint
     - gocritic
+    - goheader
     - gosec
     - misspell
     - noctx
@@ -19,6 +20,13 @@ linters:
     - unparam
     - usestdlibvars
   settings:
+    goheader:
+      values:
+        regexp:
+          COPYRIGHT_YEAR: '20\d\d'
+      template: |-
+        Copyright {{ COPYRIGHT_YEAR }} Asis Sethi
+        SPDX-License-Identifier: Apache-2.0
     revive:
       rules:
         - name: exported

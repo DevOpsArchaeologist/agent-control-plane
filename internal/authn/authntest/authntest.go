@@ -1,3 +1,6 @@
+// Copyright 2026 Asis Sethi
+// SPDX-License-Identifier: Apache-2.0
+
 // Package authntest provides a fake OpenID Connect provider and a JWT
 // signer for tests. Tokens are signed with the standard library only, so
 // tests do not depend on the JOSE library under test.

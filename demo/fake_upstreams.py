@@ -1,3 +1,6 @@
+# Copyright 2026 Asis Sethi
+# SPDX-License-Identifier: Apache-2.0
+
 """Stand-in upstreams for the agentgw demo video. No GPUs or API keys needed.
 
 18001  OpenAI-compatible chat API. Any model name works. A prompt that

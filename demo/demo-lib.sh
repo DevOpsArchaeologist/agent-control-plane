@@ -1,3 +1,6 @@
+# Copyright 2026 Asis Sethi
+# SPDX-License-Identifier: Apache-2.0
+
 # Commands used on screen in the agentgw demo video. Source in bash.
 # Needs: DEMO_DIR (this directory) and AGENTGW_BIN (path to the binary).
 

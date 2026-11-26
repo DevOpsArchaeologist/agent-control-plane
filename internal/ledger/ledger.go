@@ -1,3 +1,6 @@
+// Copyright 2026 Asis Sethi
+// SPDX-License-Identifier: Apache-2.0
+
 // Package ledger is the append-only, event-sourced record of every action an
 // agent run takes. It is the single source of truth for audit, cost
 // attribution and replay.

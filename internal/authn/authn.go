@@ -1,3 +1,6 @@
+// Copyright 2026 Asis Sethi
+// SPDX-License-Identifier: Apache-2.0
+
 // Package authn verifies signed JSON Web Tokens (JWTs) from trusted issuers:
 // Kubernetes service-account tokens for agents and identity-provider tokens
 // for the end users that agents act for.
