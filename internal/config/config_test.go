@@ -264,3 +264,31 @@ func TestNIMExampleValuesAreValid(t *testing.T) {
 		t.Fatalf("example should define 5 NIM services and a Cognito issuer: %d services", len(c.Services))
 	}
 }
+
+func TestQuotasConfig(t *testing.T) {
+	c, err := Parse([]byte(`{auth: {mode: header}, quotas: [
+		{name: support-daily, scope: agent, period: day, agents: ["support-*"], max_cost_usd: 25},
+		{name: per-user-rpm, scope: user, period: minute, max_requests: 60}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Quotas) != 2 || c.Quotas[0].MaxCostUSD != 25 || c.Quotas[1].MaxRequests != 60 || c.Quotas[1].Scope != "user" {
+		t.Fatalf("quotas not parsed: %+v", c.Quotas)
+	}
+}
+
+func TestQuotasValidation(t *testing.T) {
+	cases := map[string]string{
+		"quota with empty name":                     `{auth: {mode: header}, quotas: [{scope: agent, period: day, max_requests: 1}]}`,
+		"duplicate quota":                           `{auth: {mode: header}, quotas: [{name: q, scope: agent, period: day, max_requests: 1}, {name: q, scope: agent, period: day, max_requests: 1}]}`,
+		"scope must be agent or user":               `{auth: {mode: header}, quotas: [{name: q, scope: team, period: day, max_requests: 1}]}`,
+		"period must be minute, hour, day or month": `{auth: {mode: header}, quotas: [{name: q, scope: agent, period: week, max_requests: 1}]}`,
+		"needs at least one of max_requests":        `{auth: {mode: header}, quotas: [{name: q, scope: agent, period: day}]}`,
+		"limits must not be negative":               `{auth: {mode: header}, quotas: [{name: q, scope: agent, period: day, max_cost_usd: -1}]}`,
+	}
+	for want, y := range cases {
+		if _, err := Parse([]byte(y)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+}

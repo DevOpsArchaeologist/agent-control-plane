@@ -8,6 +8,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Quotas per agent or per end user over UTC calendar windows (minute, hour,
+  day, month): requests, tokens and dollars. Calls over quota get HTTP 429
+  with `Retry-After`, or JSON-RPC error -32006 for MCP; usage is listed at
+  `GET /quotas` on the admin API.
 - MCP tool pinning: each tool definition in `tools/list` is hashed and
   pinned on first use (or from configuration in strict mode). A tool whose
   definition changes is hidden and its calls are refused until an operator

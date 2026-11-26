@@ -21,6 +21,7 @@ const (
 	ServiceCall      = "service.call"
 	ToolDedup        = "tool.dedup"
 	ToolPinMismatch  = "tool.pin_mismatch"
+	QuotaExceeded    = "quota.exceeded"
 	A2ACall          = "a2a.call"
 	PolicyDeny       = "policy.deny"
 	ApprovalRequired = "approval.required"

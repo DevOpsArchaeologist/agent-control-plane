@@ -136,7 +136,7 @@ func newHarness(t *testing.T, yaml string) *harness {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	gw := New(cfg, auth, h.gov, h.led, router.New(cfg), log)
 	h.gw = httptest.NewServer(gw.Handler())
-	h.adm = httptest.NewServer(admin.New(h.gov, h.led, "").WithToolPins(gw.ToolPins()).Handler())
+	h.adm = httptest.NewServer(admin.New(h.gov, h.led, "").WithToolPins(gw.ToolPins()).WithQuotas(gw.Quotas()).Handler())
 	t.Cleanup(h.gw.Close)
 	t.Cleanup(h.adm.Close)
 	return h

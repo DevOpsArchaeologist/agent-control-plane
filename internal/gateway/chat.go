@@ -95,6 +95,9 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.overQuota(w, c, name, nil) {
+		return
+	}
 	fp := governor.Fingerprint("llm", name, req["messages"], req["tools"])
 	step, warn, err := s.gov.Begin(c.rc.RunID, governor.LLM, fp)
 	if err != nil {
@@ -259,6 +262,7 @@ func fallbackDetail(requested, served string) map[string]any {
 // complete reports usage to the governor and records a halt if a budget
 // was crossed.
 func (s *Server) complete(c *call, u governor.Usage, failed bool) {
+	s.quotas.Add(c.rc.AgentID, c.rc.UserID, u.TokensIn+u.TokensOut, u.CostUSD)
 	if reason := s.gov.Complete(c.rc.RunID, u, failed); reason != "" {
 		s.record(c, ledger.Event{Type: ledger.GovernorHalt, Reason: reason})
 	}

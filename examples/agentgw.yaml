@@ -35,6 +35,19 @@ loop_detection:
 guardrails:
   redact_pii: true           # applies to models marked external: true
 
+# Quotas cap what an agent, or a person, uses over time, across all of
+# their runs. Windows are UTC calendar periods: minute, hour, day, month.
+quotas:
+  - name: support-team-daily
+    scope: agent               # or user
+    period: day
+    agents: ["support-*"]      # empty means every agent
+    max_cost_usd: 25.00
+  - name: per-user-per-minute
+    scope: user
+    period: minute
+    max_requests: 60
+
 agents:
   - id: support-agent
     api_key_env: SUPPORT_AGENT_KEY
