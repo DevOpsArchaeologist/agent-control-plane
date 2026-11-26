@@ -127,6 +127,7 @@ These matter before you run it in production:
 
 - [Architecture](docs/architecture/): where agentgw fits on EKS, with C4 diagrams
 - [Design decisions](docs/adr/)
+- [Naming standard](docs/NAMING.md): the terms, wire names and conventions used everywhere
 - [Helm chart](charts/agentgw/)
 - [NVIDIA NIM example](examples/nvidia-nim-values.yaml)
 
