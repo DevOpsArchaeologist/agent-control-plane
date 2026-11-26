@@ -118,7 +118,7 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 			out := withID(cachedMsg, req.ID)
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set(HeaderDedup, "hit")
-			_, _ = w.Write(out)
+			_, _ = w.Write(out) //nolint:gosec // G705: JSON-RPC body served as application/json
 			s.record(c, ledger.Event{Type: ledger.ToolDedup, Step: step, Target: target, Fingerprint: fp, Detail: detail})
 			s.complete(c, governor.Usage{}, false)
 			return
@@ -202,7 +202,8 @@ func (s *Server) mcpUpstream(r *http.Request, c *call, srv config.MCPServer, bod
 	if r.URL.RawQuery != "" {
 		u += "?" + r.URL.RawQuery
 	}
-	out, err := http.NewRequestWithContext(ctx, r.Method, u, rd)
+	// The upstream URL comes from operator config, never from the client.
+	out, err := http.NewRequestWithContext(ctx, r.Method, u, rd) //nolint:gosec // G704: see above
 	if err != nil {
 		cancel()
 		return nil, err
@@ -212,7 +213,7 @@ func (s *Server) mcpUpstream(r *http.Request, c *call, srv config.MCPServer, bod
 		out.Header.Set("Authorization", v)
 	}
 	c.rc.Propagate(out.Header)
-	resp, err := s.client.Do(out)
+	resp, err := s.client.Do(out) //nolint:gosec // G704: URL from operator config
 	if err != nil {
 		cancel()
 		return nil, err

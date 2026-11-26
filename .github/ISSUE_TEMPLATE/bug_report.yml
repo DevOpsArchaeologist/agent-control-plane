@@ -1,0 +1,34 @@
+name: Bug report
+description: Something does not work as documented.
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for the report. Remove secrets, API keys and prompt contents before posting.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations: {required: true}
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest set of requests that shows the problem.
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes:
+      label: agentgw version or commit
+    validations: {required: true}
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant configuration (secrets removed)
+      render: yaml
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and ledger events
+      render: shell

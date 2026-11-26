@@ -67,6 +67,12 @@ models:
     affinity: run
     fallback: cloud-fallback
     timeout: 5m
+    # When a run's prompt outgrows the window: "fallback" tries the next
+    # model; "trim" first drops the oldest turns (system prompt and latest
+    # message are kept). If nothing fits, the agent gets OpenAI's
+    # context_length_exceeded error and the run stays alive.
+    context_window: 131072
+    context_overflow: trim
     price_input_per_m: 0.10    # internal chargeback rate
     price_output_per_m: 0.40
 
@@ -81,6 +87,7 @@ models:
     backends: ["https://api.openai.com/v1"]
     api_key_env: OPENAI_API_KEY
     external: true             # PII is redacted before reaching it
+    context_window: 400000
     affinity: none
     price_input_per_m: 0.25
     price_output_per_m: 2.00

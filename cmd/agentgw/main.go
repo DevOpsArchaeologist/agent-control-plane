@@ -24,6 +24,9 @@ import (
 	"agentgw/internal/runctx"
 )
 
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "agentgw:", err)
@@ -33,8 +36,13 @@ func main() {
 
 func run() error {
 	cfgPath := flag.String("config", "agentgw.yaml", "path to config file")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
-	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if *showVersion {
+		fmt.Println(version)
+		return nil
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("version", version)
 
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {

@@ -25,8 +25,11 @@ import (
 type fakeLLM struct {
 	srv    *httptest.Server
 	status int
-	mu     sync.Mutex
-	bodies []map[string]any
+	// maxContext, when set, makes the backend reject prompts larger than
+	// this many tokens (estimated as message JSON bytes / 4) the way vLLM does.
+	maxContext int
+	mu         sync.Mutex
+	bodies     []map[string]any
 }
 
 func newFakeLLM(t *testing.T, status int) *fakeLLM {
@@ -37,9 +40,16 @@ func newFakeLLM(t *testing.T, status int) *fakeLLM {
 		f.mu.Lock()
 		f.bodies = append(f.bodies, body)
 		f.mu.Unlock()
-		if f.status != 200 {
+		if f.status != http.StatusOK {
 			w.WriteHeader(f.status)
 			return
+		}
+		if f.maxContext > 0 {
+			if m, _ := json.Marshal(body["messages"]); len(m)/4 > f.maxContext {
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprintf(w, `{"object":"error","message":"This model's maximum context length is %d tokens. However, your request has %d input tokens.","type":"BadRequestError","code":400}`, f.maxContext, len(m)/4)
+				return
+			}
 		}
 		if s, _ := body["stream"].(bool); s {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -192,7 +202,7 @@ func TestChatRecordsCostAndRun(t *testing.T) {
 	llm := newFakeLLM(t, 200)
 	h := newHarness(t, baseYAML(llm.srv.URL, llm.srv.URL, "http://unused"))
 	resp, body := h.post(t, "/v1/chat/completions", "key-a", "", chat("hello"))
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d: %s", resp.StatusCode, body)
 	}
 	run := resp.Header.Get(runctx.HeaderRunID)
@@ -217,7 +227,7 @@ func TestFallbackAndPIIRedaction(t *testing.T) {
 	cloud := newFakeLLM(t, 200)
 	h := newHarness(t, baseYAML(bad.srv.URL, cloud.srv.URL, "http://unused"))
 	resp, body := h.post(t, "/v1/chat/completions", "key-a", "r1", chat("email me at jo@corp.com"))
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d: %s", resp.StatusCode, body)
 	}
 	msgs := cloud.last()["messages"].([]any)
@@ -237,7 +247,7 @@ func TestStepBudgetHalts(t *testing.T) {
 	llm := newFakeLLM(t, 200)
 	h := newHarness(t, baseYAML(llm.srv.URL, llm.srv.URL, "http://unused"))
 	for i := 0; i < 4; i++ {
-		if resp, b := h.post(t, "/v1/chat/completions", "key-a", "r1", chat(fmt.Sprint("turn ", i))); resp.StatusCode != 200 {
+		if resp, b := h.post(t, "/v1/chat/completions", "key-a", "r1", chat(fmt.Sprint("turn ", i))); resp.StatusCode != http.StatusOK {
 			t.Fatalf("call %d: %d %s", i, resp.StatusCode, b)
 		}
 	}
@@ -253,7 +263,7 @@ func TestStreamingUsage(t *testing.T) {
 	req := chat("hi")
 	req["stream"] = true
 	resp, b := h.post(t, "/v1/chat/completions", "key-a", "r1", req)
-	if resp.StatusCode != 200 || !strings.Contains(string(b), "[DONE]") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(b), "[DONE]") {
 		t.Fatalf("stream: %d %s", resp.StatusCode, b)
 	}
 	so := llm.last()["stream_options"].(map[string]any)
@@ -300,7 +310,7 @@ func TestMCPPolicyListAndCredentials(t *testing.T) {
 		t.Fatalf("drop_db must be denied: %s", b)
 	}
 	resp, b := h.post(t, "/mcp/crm", "key-a", "r1", toolCall(3, "get_issue", map[string]any{"id": 1}))
-	if resp.StatusCode != 200 || !strings.Contains(string(b), "done 1") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(b), "done 1") {
 		t.Fatalf("get_issue: %s", b)
 	}
 	if got := mcp.auth.Load(); got != "Bearer upstream-secret" {
@@ -329,7 +339,7 @@ func TestMCPApprovalThenDedup(t *testing.T) {
 	}
 	_ = json.Unmarshal(b, &e)
 	resp, err := http.Post(h.adm.URL+"/runs/r1/approvals/"+e.Error.Data.ApprovalID, "application/json", nil)
-	if err != nil || resp.StatusCode != 200 {
+	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("approve: %v %v", err, resp.StatusCode)
 	}
 
@@ -401,7 +411,7 @@ a2a_peers:
 
 	msg := rpc(1, "message/send", map[string]any{"message": map[string]any{"role": "user", "parts": []any{map[string]any{"kind": "text", "text": "do it"}}}})
 	resp, b := h.post(t, "/a2a/b", "key-a", "r1", msg)
-	if resp.StatusCode != 200 || !strings.Contains(string(b), "t1") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(b), "t1") {
 		t.Fatalf("a2a: %d %s", resp.StatusCode, b)
 	}
 	if gotDepth != "1" || gotParent != "a" || gotRun != "r1" {
@@ -409,7 +419,7 @@ a2a_peers:
 	}
 	// The peer now calls the LLM in the same run and shares its budget.
 	resp, _ = h.post(t, "/v1/chat/completions", "key-b", "r1", chat("sub-task"))
-	if resp.StatusCode != 200 || resp.Header.Get(HeaderStep) != "2" {
+	if resp.StatusCode != http.StatusOK || resp.Header.Get(HeaderStep) != "2" {
 		t.Fatalf("delegated agent should join run at step 2, got %d step=%s", resp.StatusCode, resp.Header.Get(HeaderStep))
 	}
 	// b is not allowed to delegate further.
@@ -424,7 +434,7 @@ func TestAdminHalt(t *testing.T) {
 	h := newHarness(t, baseYAML(llm.srv.URL, llm.srv.URL, "http://unused"))
 	h.post(t, "/v1/chat/completions", "key-a", "r1", chat("hi"))
 	resp, err := http.Post(h.adm.URL+"/runs/r1/halt", "application/json", strings.NewReader(`{"reason":"runaway"}`))
-	if err != nil || resp.StatusCode != 200 {
+	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("halt: %v", err)
 	}
 	r2, b := h.post(t, "/v1/chat/completions", "key-a", "r1", chat("again"))

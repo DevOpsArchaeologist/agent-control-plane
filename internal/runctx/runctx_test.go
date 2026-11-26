@@ -1,13 +1,14 @@
 package runctx
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
 func TestFromRequest(t *testing.T) {
-	r := httptest.NewRequest("POST", "/", nil)
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
 	c := FromRequest(r, "a")
 	if !c.NewRun || !strings.HasPrefix(c.RunID, "run_") {
 		t.Fatalf("missing run id should start a new run: %+v", c)

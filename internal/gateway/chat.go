@@ -18,6 +18,10 @@ import (
 	"agentgw/internal/runctx"
 )
 
+// HeaderContextTrimmed reports how many messages the gateway removed to fit
+// the model's context window.
+const HeaderContextTrimmed = "X-Agent-Context-Trimmed"
+
 type usage struct {
 	PromptTokens     int64 `json:"prompt_tokens"`
 	CompletionTokens int64 `json:"completion_tokens"`
@@ -42,6 +46,26 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
 }
+
+// chatCall is one governed chat completion moving through the model chain.
+type chatCall struct {
+	*call
+	raw       []byte
+	requested string
+	fp        string
+	step      int
+	streaming bool
+	start     time.Time
+	trimmed   int // messages removed for the model being tried
+}
+
+type outcome int
+
+const (
+	served      outcome = iota // a response was written to the client
+	overflow                   // the prompt does not fit this model
+	unavailable                // every backend failed
+)
 
 // handleChat proxies an OpenAI-compatible chat completion.
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
@@ -88,30 +112,132 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	streaming, _ := req["stream"].(bool)
-	start := time.Now()
+	cc := &chatCall{call: c, raw: raw, requested: name, fp: fp, step: step, streaming: streaming, start: time.Now()}
+	overflowed, est := false, 0
 	for _, mm := range s.modelChain(m) {
-		for _, backend := range s.rt.Candidates(mm.Name, c.rc.RunID) {
-			done, u, status := s.tryChat(w, r.Context(), c, mm, backend, raw, streaming, step)
-			if !done {
-				s.rt.MarkDown(mm.Name, backend)
-				continue
-			}
-			failed := status >= 400
-			usd := cost(mm, u)
-			s.record(c, ledger.Event{
-				Type: ledger.LLMCall, Step: step, Target: mm.Name, Backend: backend, Fingerprint: fp,
-				TokensIn: u.PromptTokens, TokensOut: u.CompletionTokens, CostUSD: usd,
-				LatencyMS: time.Since(start).Milliseconds(), Status: strconv.Itoa(status),
-				Detail: fallbackDetail(name, mm.Name),
-			})
-			s.complete(c, governor.Usage{TokensIn: u.PromptTokens, TokensOut: u.CompletionTokens, CostUSD: usd}, failed)
+		out, e := s.chatModel(w, r.Context(), cc, mm)
+		switch out {
+		case served:
 			return
+		case overflow:
+			overflowed, est = true, e
+		case unavailable:
 		}
 	}
+
+	latency := time.Since(cc.start).Milliseconds()
+	if overflowed {
+		// The agent can fix this by compacting its history, so it does not
+		// count toward the consecutive-error limit that halts a run.
+		s.record(c, ledger.Event{Type: ledger.ContextOverflow, Step: step, Target: name, Fingerprint: fp,
+			LatencyMS: latency, Status: "400", Detail: map[string]any{"estimated_tokens": est}})
+		s.complete(c, governor.Usage{}, false)
+		contextError(w, est)
+		return
+	}
 	s.record(c, ledger.Event{Type: ledger.LLMCall, Step: step, Target: name, Fingerprint: fp,
-		LatencyMS: time.Since(start).Milliseconds(), Status: "error", Reason: "all backends failed"})
+		LatencyMS: latency, Status: "error", Reason: "all backends failed"})
 	s.complete(c, governor.Usage{}, true)
 	httpError(w, http.StatusBadGateway, "upstream_unavailable", "all backends for "+name+" failed")
+}
+
+// chatModel tries one model of the chain across its backends.
+func (s *Server) chatModel(w http.ResponseWriter, ctx context.Context, cc *chatCall, mm config.Model) (outcome, int) {
+	cc.trimmed = 0
+	req := s.buildRequest(cc, mm)
+	est := estimateTokens(req)
+	trimmed := false
+	if mm.ContextWindow > 0 && est > promptBudget(mm.ContextWindow, req) {
+		if !s.fitContext(cc, mm, req, mm.ContextWindow, est) {
+			return overflow, est
+		}
+		trimmed = true
+	}
+	s.redact(cc, mm, req)
+	body, _ := json.Marshal(req)
+
+	for _, backend := range s.rt.Candidates(mm.Name, cc.rc.RunID) {
+		res := s.tryChat(w, ctx, cc, mm, backend, body)
+		if res.overflow {
+			// Trim once using the limit the backend reported, then give up
+			// on this model.
+			if trimmed || mm.ContextOverflow != "trim" || res.limit == 0 ||
+				!s.fitContext(cc, mm, req, res.limit, est) {
+				return overflow, est
+			}
+			trimmed = true
+			body, _ = json.Marshal(req)
+			if res = s.tryChat(w, ctx, cc, mm, backend, body); res.overflow {
+				return overflow, est
+			}
+		}
+		if !res.done {
+			s.rt.MarkDown(mm.Name, backend)
+			continue
+		}
+		usd := cost(mm, res.usage)
+		s.record(cc.call, ledger.Event{
+			Type: ledger.LLMCall, Step: cc.step, Target: mm.Name, Backend: backend, Fingerprint: cc.fp,
+			TokensIn: res.usage.PromptTokens, TokensOut: res.usage.CompletionTokens, CostUSD: usd,
+			LatencyMS: time.Since(cc.start).Milliseconds(), Status: strconv.Itoa(res.status),
+			Detail: fallbackDetail(cc.requested, mm.Name),
+		})
+		s.complete(cc.call, governor.Usage{
+			TokensIn: res.usage.PromptTokens, TokensOut: res.usage.CompletionTokens, CostUSD: usd,
+		}, res.status >= 400)
+		return served, est
+	}
+	return unavailable, est
+}
+
+// buildRequest decodes a fresh copy of the client body for one model.
+func (s *Server) buildRequest(cc *chatCall, mm config.Model) map[string]any {
+	var req map[string]any
+	_ = json.Unmarshal(cc.raw, &req) // validated by handleChat
+	if mm.UpstreamModel != "" {
+		req["model"] = mm.UpstreamModel
+	} else {
+		req["model"] = mm.Name
+	}
+	if cc.streaming {
+		so, _ := req["stream_options"].(map[string]any)
+		if so == nil {
+			so = map[string]any{}
+		}
+		so["include_usage"] = true
+		req["stream_options"] = so
+	}
+	return req
+}
+
+// fitContext trims req to fit window when the model allows it.
+func (s *Server) fitContext(cc *chatCall, mm config.Model, req map[string]any, window, est int) bool {
+	if mm.ContextOverflow != "trim" {
+		return false
+	}
+	removed, ok := trimToFit(req, promptBudget(window, req))
+	if !ok {
+		return false
+	}
+	if removed > 0 {
+		cc.trimmed = removed
+		s.record(cc.call, ledger.Event{Type: ledger.ContextTrimmed, Step: cc.step, Target: mm.Name,
+			Detail: map[string]any{
+				"removed_messages": removed, "estimated_tokens_before": est,
+				"estimated_tokens_after": estimateTokens(req), "context_window": window,
+			}})
+	}
+	return true
+}
+
+func (s *Server) redact(cc *chatCall, mm config.Model, req map[string]any) {
+	if !mm.External || !s.cfg.Guardrails.RedactPII {
+		return
+	}
+	if n := guardrails.RedactChat(req); n > 0 {
+		s.record(cc.call, ledger.Event{Type: ledger.PIIRedacted, Step: cc.step, Target: mm.Name,
+			Detail: map[string]any{"replacements": n}})
+	}
 }
 
 func fallbackDetail(requested, served string) map[string]any {
@@ -145,67 +271,63 @@ func (s *Server) modelChain(m config.Model) []config.Model {
 	return chain
 }
 
-// tryChat sends the request to one backend. done=false means the backend
-// failed before anything was written to the client, so the caller may
-// retry elsewhere.
-func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, c *call, m config.Model,
-	backend string, raw []byte, streaming bool, step int) (done bool, u usage, status int) {
-	var req map[string]any
-	_ = json.Unmarshal(raw, &req) // fresh copy per attempt; validated by caller
-	if m.UpstreamModel != "" {
-		req["model"] = m.UpstreamModel
-	} else {
-		req["model"] = m.Name
-	}
-	if streaming {
-		so, _ := req["stream_options"].(map[string]any)
-		if so == nil {
-			so = map[string]any{}
-		}
-		so["include_usage"] = true
-		req["stream_options"] = so
-	}
-	if m.External && s.cfg.Guardrails.RedactPII {
-		if n := guardrails.RedactChat(req); n > 0 {
-			s.record(c, ledger.Event{Type: ledger.PIIRedacted, Step: step, Target: m.Name,
-				Detail: map[string]any{"replacements": n}})
-		}
-	}
-	body, _ := json.Marshal(req)
+type chatResult struct {
+	done     bool // a response was written to the client
+	overflow bool // the backend rejected the prompt as too long
+	limit    int  // the context limit the backend reported, if any
+	usage    usage
+	status   int
+}
 
+// tryChat sends the request to one backend. Unless done is set, nothing
+// was written to the client and the caller may retry elsewhere.
+func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, cc *chatCall, m config.Model,
+	backend string, body []byte) chatResult {
 	ctx, cancel := context.WithTimeout(ctx, m.Timeout.Duration)
 	defer cancel()
 	out, err := http.NewRequestWithContext(ctx, http.MethodPost, backend+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return false, u, 0
+		return chatResult{}
 	}
 	out.Header.Set("Content-Type", "application/json")
-	if streaming {
+	if cc.streaming {
 		out.Header.Set("Accept", "text/event-stream")
 	}
 	if key := envHeader(m.APIKeyEnv); key != "" {
 		out.Header.Set("Authorization", "Bearer "+key)
 	}
-	c.rc.Propagate(out.Header)
-	out.Header.Set(runctx.HeaderAgentID, c.rc.AgentID)
+	cc.rc.Propagate(out.Header)
+	out.Header.Set(runctx.HeaderAgentID, cc.rc.AgentID)
 
 	resp, err := s.client.Do(out)
 	if err != nil {
 		s.log.Warn("backend error", "model", m.Name, "backend", backend, "err", err)
-		return false, u, 0
+		return chatResult{}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		s.log.Warn("backend status", "model", m.Name, "backend", backend, "status", resp.StatusCode)
-		return false, u, resp.StatusCode
+		return chatResult{status: resp.StatusCode}
+	}
+	if resp.StatusCode >= 400 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if ok, limit := contextOverflow(resp.StatusCode, b); ok {
+			return chatResult{overflow: true, limit: limit, status: resp.StatusCode}
+		}
+		copyResponseHeaders(w.Header(), resp.Header)
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(b)
+		return chatResult{done: true, status: resp.StatusCode}
 	}
 
+	if cc.trimmed > 0 {
+		w.Header().Set(HeaderContextTrimmed, strconv.Itoa(cc.trimmed))
+	}
 	copyResponseHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
-	if streaming && resp.StatusCode == http.StatusOK {
-		u = relaySSE(w, resp.Body)
-		return true, u, resp.StatusCode
+	if cc.streaming {
+		return chatResult{done: true, usage: relaySSE(w, resp.Body), status: resp.StatusCode}
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxBufferedResp))
 	_, _ = w.Write(b)
@@ -213,7 +335,7 @@ func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, c *call, m 
 		Usage usage `json:"usage"`
 	}
 	_ = json.Unmarshal(b, &parsed)
-	return true, parsed.Usage, resp.StatusCode
+	return chatResult{done: true, usage: parsed.Usage, status: resp.StatusCode}
 }
 
 // relaySSE streams server-sent events to the client and extracts the usage
