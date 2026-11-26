@@ -1,3 +1,5 @@
+# agentgw config for the demo video. Upstreams are the stand-ins in
+# fake_upstreams.py; model names match the real NVIDIA NIM and OpenAI models.
 listen: "127.0.0.1:8080"
 admin_listen: "127.0.0.1:9090"
 
@@ -7,11 +9,15 @@ auth:
 ledger:
   path: ./ledger.jsonl
 
+guardrails:
+  redact_pii: true          # masks emails, SSNs and card numbers for external models
+
 defaults:
   max_steps: 50
   max_tool_calls: 30
   max_cost_usd: 1.00
   max_duration: 10m
+  max_delegation_depth: 3
 
 loop_detection:
   enabled: true
@@ -22,21 +28,84 @@ loop_detection:
   action: halt
 
 agents:
+  - id: orchestrator
+    api_key_env: ORCHESTRATOR_KEY
+    allowed_models: [nemotron-3.5-super]
+    a2a_peers: [query-refiner, doc-parser, text2sql, summarizer]
+  - id: query-refiner
+    api_key_env: QUERY_REFINER_KEY
+    allowed_models: [nemotron-super-49b]
+  - id: doc-parser
+    api_key_env: DOC_PARSER_KEY
+    allowed_models: [nemotron-3.5-super]
+    allowed_services: [nemotron-ocr, page-elements, table-structure]
+  - id: text2sql
+    api_key_env: TEXT2SQL_KEY
+    allowed_models: [gpt-oss-120b]
+    tools:
+      allow: ["kdbx/kdbx_run_sql_query"]
+  - id: summarizer
+    api_key_env: SUMMARIZER_KEY
+    allowed_models: [gpt-5-mini]
+  - id: unapproved-agent
+    api_key_env: UNAPPROVED_KEY
   - id: support-agent
     api_key_env: SUPPORT_AGENT_KEY
-    allowed_models: [nemotron-super]
+    allowed_models: [nemotron-3.5-super]
     tools:
       allow: ["crm/get_*", "crm/search_*", "crm/send_*"]
       require_approval: ["crm/send_*"]
 
 models:
-  - name: nemotron-super
+  # NVIDIA NIM, self-hosted
+  - name: nemotron-3.5-super
+    upstream_model: nvidia/nemotron-3.5-super-vl-120b-a12b
     backends: ["http://127.0.0.1:18001/v1"]
     price_input_per_m: 0.20
     price_output_per_m: 0.80
+  - name: gpt-oss-120b
+    upstream_model: openai/gpt-oss-120b
+    backends: ["http://127.0.0.1:18001/v1"]
+    price_input_per_m: 0.10
+    price_output_per_m: 0.40
+  - name: nemotron-super-49b
+    upstream_model: nvidia/llama-3.3-nemotron-super-49b-v1.5
+    backends: ["http://127.0.0.1:18001/v1"]
+    price_input_per_m: 0.08
+    price_output_per_m: 0.30
+  # OpenAI, hosted
+  - name: gpt-5-mini
+    upstream_model: gpt-5-mini
+    backends: ["http://127.0.0.1:18001/v1"]
+    external: true
+    price_input_per_m: 0.25
+    price_output_per_m: 2.00
+
+services:
+  # NVIDIA NIM document AI
+  - name: nemotron-ocr
+    backends: ["http://127.0.0.1:18004"]
+    paths: [/v1/ocr]
+    price_per_call: 0.0002
+  - name: page-elements
+    backends: ["http://127.0.0.1:18004"]
+    paths: [/v1/page-elements]
+    price_per_call: 0.0001
+  - name: table-structure
+    backends: ["http://127.0.0.1:18004"]
+    paths: [/v1/table-structure]
+    price_per_call: 0.0001
 
 mcp_servers:
   - name: crm
-    url: http://127.0.0.1:18002/mcp
-    tool_pinning:
-      mode: trust_on_first_use
+    url: http://127.0.0.1:18002/mcp/crm
+  - name: kdbx
+    url: http://127.0.0.1:18002/mcp/kdbx
+  - name: tavily
+    url: http://127.0.0.1:18002/mcp/tavily
+
+a2a_peers:
+  - {name: query-refiner, url: "http://127.0.0.1:18003/query-refiner"}
+  - {name: doc-parser, url: "http://127.0.0.1:18003/doc-parser"}
+  - {name: text2sql, url: "http://127.0.0.1:18003/text2sql"}
+  - {name: summarizer, url: "http://127.0.0.1:18003/summarizer"}

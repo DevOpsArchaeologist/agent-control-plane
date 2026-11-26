@@ -1,0 +1,23 @@
+* { box-sizing: border-box; margin: 0; }
+html, body { width: 1280px; height: 720px; overflow: hidden; }
+body { background: #1a1b26; color: #c0caf5; font-family: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif; padding: 44px 56px; display: flex; flex-direction: column; gap: 22px; }
+.k { font-family: "IBM Plex Mono", Menlo, monospace; font-size: 15px; letter-spacing: .12em; text-transform: uppercase; color: #7a82a8; }
+h1 { font-size: 40px; line-height: 1.1; color: #e6e9f5; font-weight: 700; }
+h1 em { font-style: normal; color: #ff9e64; }
+.row { display: flex; align-items: center; gap: 14px; }
+.col { display: flex; flex-direction: column; gap: 10px; }
+.box { background: #24283b; border: 1.5px solid #3b4261; border-radius: 10px; padding: 10px 14px; font-size: 17px; color: #e6e9f5; font-weight: 600; }
+.box small { display: block; font-size: 13px; font-weight: 400; color: #9aa5ce; margin-top: 2px; }
+.box.bad { border-color: #f7768e; background: #2d2030; }
+.box.core { border: 2px solid #ff9e64; background: #2a2420; }
+.box.group { background: transparent; border-style: dashed; padding: 10px; }
+.arrow { color: #7a82a8; font-size: 26px; }
+.arrow.bad { color: #f7768e; }
+.arrow.go { color: #ff9e64; }
+.gaps { display: flex; gap: 12px; flex-wrap: wrap; }
+.gap { font-size: 16px; color: #f7768e; border: 1px solid #5a2b38; border-radius: 999px; padding: 6px 14px; }
+.tag { font-size: 12px; font-family: "IBM Plex Mono", Menlo, monospace; color: #7a82a8; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 4px; }
+.stage { font-size: 15px; color: #e6e9f5; padding: 5px 0; border-bottom: 1px solid #3b4261; }
+.stage:last-child { border-bottom: 0; }
+.chip { display: inline-block; font-size: 14px; padding: 4px 10px; border-radius: 6px; background: #24283b; border: 1px solid #3b4261; margin: 3px 4px 3px 0; color: #e6e9f5; }
+.foot { margin-top: auto; font-size: 14px; color: #7a82a8; }
