@@ -4,21 +4,80 @@
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-yellow.svg)](https://www.conventionalcommits.org/en/v1.0.0/)
 
-`agentgw` sits between AI agents and the models, MCP tools and peer agents
-they call. Other gateways work on single requests. `agentgw` works on the
-**agent run**: one task that can make dozens of LLM calls, tool calls and
-delegations to other agents. Each run gets its own budget, loop detection,
-policy checks and audit trail, and agents need no code changes beyond a
-base URL and one header.
+**agentgw is a spending limit and circuit breaker for AI agents.** It is a
+gateway that caps what one agent task can cost and do, across every model,
+tool and agent that task touches, and records who did what.
 
-## Why
+Agents change one base URL and send one header. Their code stays as it is.
 
-Most LLM and MCP gateways meter requests, keys and tokens per minute. Some
-now cap a session's model spend, and some agent SDKs cap runs inside the
-agent process. `agentgw` enforces one run context in the network path
-across all three kinds of agent traffic (model calls, MCP tool calls and
-A2A delegations), so a run's budget, loop detection, approvals and audit
-trail follow it from agent to agent without trusting the agents' own code.
+## The problem
+
+One request to an agent becomes a **run**: dozens of model calls, tool
+calls and hand-offs to other agents. Today's controls do not see the run:
+
+- **API gateways and authorizers** decide per request, from caller and
+  target. They cannot see the request body or the response, or what the
+  task has already spent.
+- **LLM gateways** meter per key, per user or per month. A single task
+  stuck in a loop can burn a team's monthly budget before anyone looks.
+- **Agent SDK limits** run inside the agent's own process. A buggy or
+  compromised agent ignores them, and they stop at the agent boundary.
+
+Large companies report the gap publicly. Uber capped AI coding tools per
+month after a budget overrun. JPMorgan's CFO asked staff to stop using
+expensive models for easy tasks. Uber's engineers write that "execution
+context (originating user, intermediate agents) is dropped across agent
+hops."
+
+## The insight
+
+**Govern the task, not the request.** If one run ID travels with every
+model call, MCP tool call and A2A delegation, a gateway in the network path
+can enforce the run's budget, catch its loops, hold its risky actions for
+approval and write one audit trail. It does not need to trust the agents'
+code to do it.
+
+## Where it fits
+
+```mermaid
+flowchart TB
+  user([People]) -->|"sign in with Entra ID, Okta, Cognito"| ingress["Ingress or API gateway<br/>(unchanged)"]
+  ingress -->|"user request"| entry["Entry agent"]
+  subgraph agents [Your agents, code unchanged]
+    entry
+    peer["Peer agents"]
+  end
+  entry -->|"model, tool and agent calls<br/>with X-Agent-Run-ID"| gw
+  peer -->|"same run ID"| gw
+  subgraph control [agentgw]
+    gw["verify identity, check policy,<br/>charge run budget, detect loops,<br/>route, record"]
+  end
+  gw -->|"OpenAI API"| models["Models: vLLM, NVIDIA NIM, hosted APIs"]
+  gw -->|"/services"| svc["Document AI: parse, OCR, tables, embeddings"]
+  gw -->|"MCP"| tools["MCP tools: SQL, search, SaaS"]
+  gw -->|"A2A, joins the same run"| peer
+  gw -.->|"ledger and metrics"| obs["Audit log and Prometheus"]
+  idp["Identity provider"] -.->|"signing keys, cached"| gw
+```
+
+agentgw is not an ingress, a service mesh, an inference server or an agent
+framework. It runs behind your ingress as an ordinary Kubernetes Service.
+NetworkPolicy makes it the only path from agents to models, tools and each
+other. See [docs/architecture](docs/architecture/) for C4 views.
+
+## How it compares
+
+| | Per-request gateway or authorizer | LLM gateway | Agent SDK limits | **agentgw** |
+|---|---|---|---|---|
+| Unit of control | Request | Key, user, month | One agent process | **Run, across agents** |
+| Sees request and response | No | Model calls only | Yes | **Yes** |
+| Covers models, MCP tools and A2A | Varies | Models, some MCP | Own calls only | **All three** |
+| Enforced outside agent code | Yes | Yes | No | **Yes** |
+| Loop detection, approvals, replay | No | Rarely | Some | **Yes** |
+
+LiteLLM caps session spend, TokenOps caps runs in process, and
+agentgateway has strong MCP authorization. Each covers part of this. None
+of them found in our research covers the whole run in the network path.
 
 ## What it does today (MVP)
 

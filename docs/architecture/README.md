@@ -12,6 +12,27 @@ across many calls) as the unit it controls. See
 | [Deployment on EKS](c4-deployment.md) | Namespaces, pods and the identity flow |
 | [One governed call](c4-dynamic-governed-call.md) | Step by step: identity, policy, budget, routing, audit |
 
+## Before and after
+
+Before: each agent call goes to an authorizer that sees only caller and
+target, then straight to the model or tool. Nothing tracks the task.
+
+```mermaid
+flowchart LR
+  agentA["Agent"] -->|"who may call whom?"| authz["Policy function"]
+  agentA -->|"direct call"| target["Model, tool or agent"]
+```
+
+After: every call goes through agentgw, which sees the request, the
+response and the whole run, and decides in the request path.
+
+```mermaid
+flowchart LR
+  agentB["Agent"] -->|"call with run ID"| gw["agentgw: identity, policy,<br/>run budget, loops, approvals"]
+  gw -->|"allowed call"| target2["Model, tool or agent"]
+  gw -.->|"one record per call"| ledger["Audit ledger"]
+```
+
 ## How the pieces fit
 
 1. **Your front door stays as it is.** An ALB, Contour or another ingress
