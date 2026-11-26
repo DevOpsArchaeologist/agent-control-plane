@@ -22,6 +22,7 @@ check it.
 | `agent-control-plane` | Private until released | Source code, Helm chart, docs, demo kit |
 | `agentgw` | Public | Website, demo video, early-access requests |
 | `agentgw-company` | Private | Research brief, accelerator applications, business notes |
+| `agentgw-enterprise` | Private | Enterprise features under the commercial license (see `LICENSING.md`) |
 
 ## Terms we own
 

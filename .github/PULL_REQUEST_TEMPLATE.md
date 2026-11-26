@@ -13,6 +13,7 @@
 ## Checklist
 
 - [ ] The PR title follows Conventional Commits (`feat(scope): ...`)
+- [ ] I agree to the [Contributor License Agreement](../blob/main/CLA.md)
 - [ ] Commits are signed off (`git commit -s`)
 - [ ] Tests cover the change and `make check` passes
 - [ ] `CHANGELOG.md` is updated if users will notice the change
