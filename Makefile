@@ -39,8 +39,9 @@ tidy: ## Verify go.mod and go.sum are tidy
 	git diff --exit-code go.mod go.sum
 
 .PHONY: fuzz
-fuzz: ## Fuzz the token verifier for 30 seconds
+fuzz: ## Fuzz the token verifier and tool hashing
 	go test -run='^$$' -fuzz=FuzzVerify -fuzztime=30s ./internal/authn/
+	go test -run='^$$' -fuzz=FuzzHash -fuzztime=15s ./internal/toolpin/
 
 CHART        := charts/agentgw
 CHART_VALUES := $(CHART)/tests/values/base.yaml

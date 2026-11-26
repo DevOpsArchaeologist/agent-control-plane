@@ -1,0 +1,14 @@
+# 2026/11/25 23:59:39.330109 [TestOffTrustsEverything] [rapid] draw steps: 1
+# 2026/11/25 23:59:39.330110 [TestOffTrustsEverything] [rapid] draw name: "get_issue"
+# 2026/11/25 23:59:39.330111 [TestOffTrustsEverything] [rapid] draw op: 1
+# 2026/11/25 23:59:39.330111 [TestOffTrustsEverything] Approve(get_issue) of an unseen tool must fail
+# 
+v0.4.8#9365391987656779225
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x1

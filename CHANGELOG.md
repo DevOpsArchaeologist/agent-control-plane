@@ -8,6 +8,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- MCP tool pinning: each tool definition in `tools/list` is hashed and
+  pinned on first use (or from configuration in strict mode). A tool whose
+  definition changes is hidden and its calls are refused until an operator
+  approves it through `POST /mcp/{server}/tools/{tool}/approve`.
 - Run governor: per-run limits on steps, tool calls, tokens, cost, duration
   and delegation depth.
 - Loop detection for repeated calls, call cycles and consecutive failures.

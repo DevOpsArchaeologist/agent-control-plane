@@ -1,0 +1,15 @@
+# 2026/11/25 23:59:39.325181 [TestHashDetectsDefinitionChanges] [rapid] draw tool: map[string]interface {}{"description":"", "inputSchema":map[string]interface {}{"properties":map[string]interface {}{}, "type":"object"}, "name":"_"}
+# 2026/11/25 23:59:39.325185 [TestHashDetectsDefinitionChanges] [rapid] draw what: 1
+# 2026/11/25 23:59:39.325188 [TestHashDetectsDefinitionChanges] a changed definition kept its hash 
+# 
+v0.4.8#4537205492425018927
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x1

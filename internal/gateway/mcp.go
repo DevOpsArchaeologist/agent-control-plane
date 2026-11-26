@@ -14,6 +14,7 @@ import (
 	"agentgw/internal/governor"
 	"agentgw/internal/ledger"
 	"agentgw/internal/policy"
+	"agentgw/internal/toolpin"
 )
 
 type rpcRequest struct {
@@ -78,6 +79,17 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 	var detail map[string]any
 	if s.cfg.Ledger.StorePayloads {
 		detail = map[string]any{"arguments": governor.Canonical(p.Arguments)}
+	}
+
+	if st := s.pins[srv.Name].Callable(p.Name); st != toolpin.Trusted {
+		reason := "tool definition changed since it was approved"
+		if st == toolpin.Unpinned {
+			reason = "tool definition is not pinned"
+		}
+		s.record(c, ledger.Event{Type: ledger.PolicyDeny, Target: target, Fingerprint: fp, Reason: reason})
+		rpcError(w, req.ID, rpcToolChanged, target+": "+reason+"; an operator must approve it",
+			map[string]any{"tool_status": st.String()})
+		return
 	}
 
 	switch policy.Tool(c.agent, target) {
@@ -163,7 +175,11 @@ func (s *Server) mcpToolsList(w http.ResponseWriter, r *http.Request, c *call, s
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxBufferedResp))
-	filter := func(msg []byte) []byte { return filterTools(c.agent, srv.Name, msg) }
+	mismatch := func(name, hash string, st toolpin.Status) {
+		s.record(c, ledger.Event{Type: ledger.ToolPinMismatch, Target: srv.Name + "/" + name,
+			Reason: st.String(), Detail: map[string]any{"seen": hash}})
+	}
+	filter := func(msg []byte) []byte { return filterTools(c.agent, srv.Name, s.pins[srv.Name], msg, mismatch) }
 	if isSSE(resp.Header.Get("Content-Type")) {
 		b = mapSSEData(b, filter)
 	} else {
@@ -316,9 +332,12 @@ func mapSSEData(b []byte, fn func([]byte) []byte) []byte {
 	return out.Bytes()
 }
 
-// filterTools removes tools the agent is denied from a tools/list result.
-// It fails open on unexpected shapes: tools/call is enforced regardless.
-func filterTools(a *config.Agent, server string, msg []byte) []byte {
+// filterTools removes tools the agent is denied, and tools whose definition
+// does not match its pin, from a tools/list result. Every listed definition
+// is recorded in pins, and onMismatch is called for each untrusted one. It
+// fails open on unexpected shapes: tools/call is enforced regardless.
+func filterTools(a *config.Agent, server string, pins *toolpin.Set, msg []byte,
+	onMismatch func(name, hash string, st toolpin.Status)) []byte {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(msg, &m) != nil || m["result"] == nil {
 		return msg
@@ -335,6 +354,15 @@ func filterTools(a *config.Agent, server string, msg []byte) []byte {
 	for _, t := range tools {
 		var name string
 		_ = json.Unmarshal(t["name"], &name)
+		def, _ := json.Marshal(t)
+		hash, err := toolpin.Hash(def)
+		if err != nil {
+			continue
+		}
+		if st := pins.Observe(name, hash); st != toolpin.Trusted {
+			onMismatch(name, hash, st)
+			continue
+		}
 		if policy.Tool(a, server+"/"+name) != policy.Deny {
 			kept = append(kept, t)
 		}

@@ -100,6 +100,12 @@ mcp_servers:
     url: http://mcp-crm.tools.svc.cluster.local:8080/mcp
     auth_header_env: CRM_MCP_AUTH
     side_effect_tools: ["send_*", "create_*"] # replayed from cache on retry
+    # Hide and block a tool if its description or schema changes after it
+    # was first seen, until an operator approves the change. Default:
+    # trust_on_first_use. Use "strict" with pins from GET /mcp/crm/tools to
+    # trust only reviewed definitions.
+    tool_pinning:
+      mode: trust_on_first_use
 
 a2a_peers:
   - name: billing-agent

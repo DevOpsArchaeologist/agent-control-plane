@@ -77,12 +77,13 @@ func run() error {
 	rt := router.New(cfg)
 	rt.Start(ctx, log)
 
+	gwServer := gateway.New(cfg, auth, gov, led, rt, log)
 	gw := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           gateway.New(cfg, auth, gov, led, rt, log).Handler(),
+		Handler:           gwServer.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	adminServer := admin.New(gov, led, token)
+	adminServer := admin.New(gov, led, token).WithToolPins(gwServer.ToolPins())
 	adm := &http.Server{
 		Addr:              cfg.AdminListen,
 		Handler:           adminServer.Handler(),

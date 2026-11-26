@@ -1,0 +1,14 @@
+# 2026/11/25 23:59:39.328034 [TestTrustOnFirstUseMatchesModel] [rapid] draw steps: 1
+# 2026/11/25 23:59:39.328037 [TestTrustOnFirstUseMatchesModel] [rapid] draw name: "get_issue"
+# 2026/11/25 23:59:39.328037 [TestTrustOnFirstUseMatchesModel] [rapid] draw op: 1
+# 2026/11/25 23:59:39.328038 [TestTrustOnFirstUseMatchesModel] Approve(get_issue) of an unseen tool must fail
+# 
+v0.4.8#10750452038605689944
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x1

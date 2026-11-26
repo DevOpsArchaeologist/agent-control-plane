@@ -73,7 +73,7 @@ jobs:
           go-version-file: go.mod
 
   fuzz:
-    name: Fuzz token verifier
+    name: Fuzz
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -84,6 +84,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test -run='^$' -fuzz=FuzzVerify -fuzztime=60s ./internal/authn/
+      - run: go test -run='^$' -fuzz=FuzzHash -fuzztime=30s ./internal/toolpin/
 
   chart:
     name: Helm chart

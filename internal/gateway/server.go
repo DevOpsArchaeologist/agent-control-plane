@@ -19,6 +19,7 @@ import (
 	"agentgw/internal/ledger"
 	"agentgw/internal/router"
 	"agentgw/internal/runctx"
+	"agentgw/internal/toolpin"
 )
 
 const (
@@ -47,6 +48,8 @@ type Server struct {
 	peers  map[string]config.A2APeer
 	// users verifies end-user tokens; nil when user_auth has no issuers.
 	users *authn.Verifier
+	// pins holds each MCP server's approved tool definitions.
+	pins toolpin.Registry
 }
 
 // New wires a gateway server.
@@ -60,6 +63,7 @@ func New(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
 			IdleConnTimeout:     90 * time.Second,
 		}},
 		mcp:   map[string]config.MCPServer{},
+		pins:  toolpin.FromConfig(cfg.MCPServers),
 		peers: map[string]config.A2APeer{},
 	}
 	for _, m := range cfg.MCPServers {
@@ -231,6 +235,7 @@ const (
 	rpcApprovalRequired = -32002
 	rpcRunHalted        = -32003
 	rpcUpstreamError    = -32004
+	rpcToolChanged      = -32005
 )
 
 func rpcError(w http.ResponseWriter, id json.RawMessage, code int, msg string, data any) {
@@ -319,3 +324,6 @@ func envHeader(name string) string {
 	}
 	return os.Getenv(name)
 }
+
+// ToolPins returns the MCP tool pin sets, for the admin API.
+func (s *Server) ToolPins() toolpin.Registry { return s.pins }

@@ -182,6 +182,35 @@ func TestServicesValidation(t *testing.T) {
 	}
 }
 
+func TestToolPinningConfig(t *testing.T) {
+	c, err := Parse([]byte(`{auth: {mode: header}, mcp_servers: [
+		{name: a, url: "http://a"},
+		{name: b, url: "http://b", tool_pinning: {mode: strict, pins: {send_email: "sha256:` + strings.Repeat("ab", 32) + `"}}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.MCPServers[0].ToolPinning.Mode; got != "trust_on_first_use" {
+		t.Fatalf("default tool_pinning.mode = %q, want trust_on_first_use", got)
+	}
+	if got := c.MCPServers[1].ToolPinning.Pins["send_email"]; !strings.HasPrefix(got, "sha256:") {
+		t.Fatalf("pins not parsed: %q", got)
+	}
+}
+
+func TestToolPinningValidation(t *testing.T) {
+	cases := map[string]string{
+		"tool_pinning.mode": `{auth: {mode: header}, mcp_servers: [{name: a, url: "http://a", tool_pinning: {mode: sometimes}}]}`,
+		"strict needs pins": `{auth: {mode: header}, mcp_servers: [{name: a, url: "http://a", tool_pinning: {mode: strict}}]}`,
+		"sha256:<64 hex>":   `{auth: {mode: header}, mcp_servers: [{name: a, url: "http://a", tool_pinning: {mode: strict, pins: {t: "md5:abc"}}}]}`,
+		"pins are ignored":  `{auth: {mode: header}, mcp_servers: [{name: a, url: "http://a", tool_pinning: {mode: "off", pins: {t: "sha256:` + strings.Repeat("ab", 32) + `"}}}]}`,
+	}
+	for want, y := range cases {
+		if _, err := Parse([]byte(y)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+}
+
 func TestSummarizeConfig(t *testing.T) {
 	ok := `{auth: {mode: header}, models: [
 		{name: main, backends: [x], context_overflow: summarize, summarizer: small},

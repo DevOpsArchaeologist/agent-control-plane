@@ -20,6 +20,7 @@ const (
 	ToolCall         = "tool.call"
 	ServiceCall      = "service.call"
 	ToolDedup        = "tool.dedup"
+	ToolPinMismatch  = "tool.pin_mismatch"
 	A2ACall          = "a2a.call"
 	PolicyDeny       = "policy.deny"
 	ApprovalRequired = "approval.required"

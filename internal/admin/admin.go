@@ -13,6 +13,7 @@ import (
 
 	"agentgw/internal/governor"
 	"agentgw/internal/ledger"
+	"agentgw/internal/toolpin"
 )
 
 // Server is the admin API.
@@ -20,12 +21,19 @@ type Server struct {
 	gov   *governor.Governor
 	led   *ledger.Ledger
 	token string
+	pins  toolpin.Registry
 }
 
 // New builds an admin server. An empty token disables authentication; the
 // caller must then bind to loopback only.
 func New(gov *governor.Governor, led *ledger.Ledger, token string) *Server {
 	return &Server{gov: gov, led: led, token: token}
+}
+
+// WithToolPins enables the MCP tool pin endpoints.
+func (a *Server) WithToolPins(r toolpin.Registry) *Server {
+	a.pins = r
+	return a
 }
 
 // Handler returns the admin HTTP handler.
@@ -37,6 +45,8 @@ func (a *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /runs/{id}", a.auth(a.getRun))
 	mux.HandleFunc("POST /runs/{id}/halt", a.auth(a.haltRun))
 	mux.HandleFunc("POST /runs/{id}/approvals/{aid}", a.auth(a.approve))
+	mux.HandleFunc("GET /mcp/{server}/tools", a.auth(a.listToolPins))
+	mux.HandleFunc("POST /mcp/{server}/tools/{tool}/approve", a.auth(a.approveTool))
 	return mux
 }
 
@@ -99,6 +109,31 @@ func (a *Server) approve(w http.ResponseWriter, r *http.Request) {
 	snap, _ := a.gov.Snapshot(id)
 	_ = a.led.Record(ledger.Event{Type: "approval.granted", RunID: id, AgentID: snap.RootAgent,
 		Detail: map[string]any{"approval_id": aid}})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "approved"})
+}
+
+func (a *Server) listToolPins(w http.ResponseWriter, r *http.Request) {
+	set, ok := a.pins[r.PathValue("server")]
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown MCP server"})
+		return
+	}
+	writeJSON(w, http.StatusOK, set.Entries())
+}
+
+// approveTool pins the definition a server most recently listed for a tool.
+func (a *Server) approveTool(w http.ResponseWriter, r *http.Request) {
+	server, tool := r.PathValue("server"), r.PathValue("tool")
+	set, ok := a.pins[server]
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown MCP server"})
+		return
+	}
+	if err := set.Approve(tool); err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	_ = a.led.Record(ledger.Event{Type: "tool.pin_approved", Target: server + "/" + tool})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "approved"})
 }
 

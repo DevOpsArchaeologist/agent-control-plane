@@ -1,0 +1,17 @@
+# 2026/11/25 23:59:39.323304 [TestHashIgnoresKeyOrderAndWhitespace] [rapid] draw tool: map[string]interface {}{"description":"", "inputSchema":map[string]interface {}{"properties":map[string]interface {}{}, "type":"object"}, "name":"_"}
+# 2026/11/25 23:59:39.323313 [TestHashIgnoresKeyOrderAndWhitespace] [rapid] draw order: []string{"description", "inputSchema", "name"}
+# 2026/11/25 23:59:39.323320 [TestHashIgnoresKeyOrderAndWhitespace] hash format: ""
+# 
+v0.4.8#554034828344211322
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0

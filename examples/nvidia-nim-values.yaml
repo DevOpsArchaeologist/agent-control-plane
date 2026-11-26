@@ -130,6 +130,10 @@ config:
     # 127.0.0.1:8000 by default; configure it to listen on the pod IP.
     - name: kdbx
       url: http://kdbx-mcp.data.svc.cluster.local:8000/mcp
+      # Pin the reviewed tool definitions so a changed description cannot
+      # steer Text2SQL. Get the hashes from GET /mcp/kdbx/tools in DEV.
+      tool_pinning:
+        mode: trust_on_first_use
     # Tavily web search through an MCP adapter that holds the Tavily key.
     - name: tavily
       url: http://tavily-mcp.tools.svc.cluster.local:8000/mcp

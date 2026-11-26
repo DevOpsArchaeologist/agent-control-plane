@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -247,6 +248,19 @@ type MCPServer struct {
 	AuthHeaderEnv   string   `yaml:"auth_header_env"`
 	SideEffectTools []string `yaml:"side_effect_tools"`
 	Timeout         Duration `yaml:"timeout"`
+	// ToolPinning hides and blocks tools whose definitions change after
+	// approval. See internal/toolpin.
+	ToolPinning ToolPinning `yaml:"tool_pinning"`
+}
+
+// ToolPinning configures MCP tool definition pinning for one server.
+type ToolPinning struct {
+	// Mode is trust_on_first_use (default), strict or off.
+	Mode string `yaml:"mode"`
+	// Pins maps tool names to "sha256:<hex>" definition hashes. Required
+	// in strict mode; optional in trust_on_first_use mode, where they
+	// replace the first-seen definition.
+	Pins map[string]string `yaml:"pins"`
 }
 
 // A2APeer is a downstream agent reachable over the A2A protocol. Name must
@@ -359,6 +373,9 @@ func (c *Config) applyDefaults() {
 		if c.MCPServers[i].Timeout.Duration == 0 {
 			c.MCPServers[i].Timeout.Duration = 2 * time.Minute
 		}
+		if c.MCPServers[i].ToolPinning.Mode == "" {
+			c.MCPServers[i].ToolPinning.Mode = "trust_on_first_use"
+		}
 	}
 }
 
@@ -432,6 +449,9 @@ func (c *Config) validate() error {
 			return fmt.Errorf("duplicate mcp server %q", s.Name)
 		}
 		seen["mcp:"+s.Name] = true
+		if err := validatePinning(s.Name, s.ToolPinning); err != nil {
+			return err
+		}
 	}
 	for _, p := range c.A2APeers {
 		if p.Name == "" || p.URL == "" {
@@ -582,4 +602,26 @@ func secureURL(raw string) error {
 		return nil
 	}
 	return fmt.Errorf("must use https, got %q", raw)
+}
+
+var pinHash = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+func validatePinning(server string, p ToolPinning) error {
+	switch p.Mode {
+	case "trust_on_first_use", "strict", "off":
+	default:
+		return fmt.Errorf("mcp server %q: tool_pinning.mode must be trust_on_first_use, strict or off, got %q", server, p.Mode)
+	}
+	if p.Mode == "strict" && len(p.Pins) == 0 {
+		return fmt.Errorf("mcp server %q: tool_pinning mode strict needs pins, or every tool is hidden", server)
+	}
+	if p.Mode == "off" && len(p.Pins) > 0 {
+		return fmt.Errorf("mcp server %q: tool_pinning.pins are ignored when mode is off", server)
+	}
+	for tool, h := range p.Pins {
+		if !pinHash.MatchString(h) {
+			return fmt.Errorf("mcp server %q: pin for tool %q must be sha256:<64 hex>, got %q", server, tool, h)
+		}
+	}
+	return nil
 }
