@@ -1,0 +1,42 @@
+listen: "127.0.0.1:8080"
+admin_listen: "127.0.0.1:9090"
+
+auth:
+  mode: api_key
+
+ledger:
+  path: ./ledger.jsonl
+
+defaults:
+  max_steps: 50
+  max_tool_calls: 30
+  max_cost_usd: 1.00
+  max_duration: 10m
+
+loop_detection:
+  enabled: true
+  window: 12
+  repeat_threshold: 4
+  cycle_repeats: 3
+  max_consecutive_errors: 5
+  action: halt
+
+agents:
+  - id: support-agent
+    api_key_env: SUPPORT_AGENT_KEY
+    allowed_models: [nemotron-super]
+    tools:
+      allow: ["crm/get_*", "crm/search_*", "crm/send_*"]
+      require_approval: ["crm/send_*"]
+
+models:
+  - name: nemotron-super
+    backends: ["http://127.0.0.1:18001/v1"]
+    price_input_per_m: 0.20
+    price_output_per_m: 0.80
+
+mcp_servers:
+  - name: crm
+    url: http://127.0.0.1:18002/mcp
+    tool_pinning:
+      mode: trust_on_first_use

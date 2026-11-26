@@ -74,3 +74,7 @@ snapshot: ## Build release archives locally without publishing
 .PHONY: run
 run: build ## Run with the example config
 	./bin/agentgw -config examples/agentgw.yaml
+
+.PHONY: demo-video
+demo-video: build ## Record the demo video with VHS (needs vhs, ffmpeg)
+	vhs demo/demo.tape
