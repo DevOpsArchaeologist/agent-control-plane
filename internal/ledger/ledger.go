@@ -25,6 +25,8 @@ const (
 	ToolDedup        = "tool.dedup"
 	ToolPinMismatch  = "tool.pin_mismatch"
 	QuotaExceeded    = "quota.exceeded"
+	RateLimited      = "rate_limit.exceeded"
+	BudgetAlert      = "budget.alert"
 	A2ACall          = "a2a.call"
 	PolicyDeny       = "policy.deny"
 	ApprovalRequired = "approval.required"
@@ -224,3 +226,29 @@ func (s *StdoutSink) Write(e Event) error {
 
 // Close is a no-op.
 func (s *StdoutSink) Close() error { return nil }
+
+// Multi writes every event to each sink, for example the JSON Lines file
+// and an OTLP exporter. It returns the first error and keeps going.
+func Multi(sinks ...Sink) Sink { return multi(sinks) }
+
+type multi []Sink
+
+func (m multi) Write(e Event) error {
+	var first error
+	for _, s := range m {
+		if err := s.Write(e); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+func (m multi) Close() error {
+	var first error
+	for _, s := range m {
+		if err := s.Close(); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}

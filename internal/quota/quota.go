@@ -173,8 +173,16 @@ func (t *Tracker) Check(agent, user string) error {
 	return nil
 }
 
-// Add records one completed request and what it used.
-func (t *Tracker) Add(agent, user string, tokens int64, costUSD float64) {
+// Change is one rule's usage before and after a request was added.
+type Change struct {
+	Rule          Rule
+	Key           string
+	Before, After Usage
+}
+
+// Add records one completed request and what it used, and returns how
+// each matching rule's usage changed, for alerting.
+func (t *Tracker) Add(agent, user string, tokens int64, costUSD float64) []Change {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
@@ -183,6 +191,7 @@ func (t *Tracker) Add(agent, user string, tokens int64, costUSD float64) {
 			delete(t.used, k)
 		}
 	}
+	var changes []Change
 	for i := range t.rules {
 		k, end, ok := t.key(i, agent, user, now)
 		if !ok {
@@ -193,10 +202,13 @@ func (t *Tracker) Add(agent, user string, tokens int64, costUSD float64) {
 			b = &bucket{end: end}
 			t.used[k] = b
 		}
+		before := b.used
 		b.used.Requests++
 		b.used.Tokens += tokens
 		b.used.CostUSD += costUSD
+		changes = append(changes, Change{Rule: t.rules[i], Key: k.key, Before: before, After: b.used})
 	}
+	return changes
 }
 
 // Entries lists usage in the current windows, sorted by rule then key.

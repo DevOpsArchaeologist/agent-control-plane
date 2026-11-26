@@ -100,13 +100,13 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusNotFound, "model_not_found", "unknown model "+strconv.Quote(name))
 		return
 	}
-	if !policy.Model(c.agent, name) {
-		s.record(c, ledger.Event{Type: ledger.PolicyDeny, Target: name, Reason: "model not allowed"})
+	if !policy.Model(c.agent, name) &&
+		s.deny(w, c, "policy", ledger.Event{Type: ledger.PolicyDeny, Target: name, Reason: "model not allowed"}) {
 		httpError(w, http.StatusForbidden, "policy_denied", "agent may not use model "+name)
 		return
 	}
 
-	if v := s.guard(r.Context(), c, guardrails.LLMInput, 0, name, func() string { return guardrails.ChatInputText(req) }); v != nil {
+	if v := s.guard(r.Context(), w, c, guardrails.LLMInput, 0, name, func() string { return guardrails.ChatInputText(req) }); v != nil {
 		httpError(w, http.StatusBadRequest, "guardrail_denied", guardrailMessage(v))
 		return
 	}
@@ -338,10 +338,13 @@ func (cc *chatCall) detail(served string, retries int, cacheHit bool) map[string
 // complete reports usage to the governor and records a halt if a budget
 // was crossed.
 func (s *Server) complete(c *call, u governor.Usage, failed bool) {
-	s.quotas.Add(c.rc.AgentID, c.rc.UserID, u.TokensIn+u.TokensOut, u.CostUSD)
+	tokens := u.TokensIn + u.TokensOut
+	changes := s.quotas.Add(c.rc.AgentID, c.rc.UserID, tokens, u.CostUSD)
+	s.limits.Add(c.rc.AgentID, c.rc.UserID, tokens)
 	if reason := s.gov.Complete(c.rc.RunID, u, failed); reason != "" {
 		s.record(c, ledger.Event{Type: ledger.GovernorHalt, Reason: reason})
 	}
+	s.alert(c, u, changes)
 }
 
 // modelChain returns m followed by its fallbacks, without cycles.
@@ -429,7 +432,7 @@ func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, cc *chatCal
 	_ = json.Unmarshal(b, &parsed)
 	// Output checks need the whole response, so they run on non-streaming
 	// calls only. A withheld response was still paid for.
-	if v := s.guard(ctx, cc.call, guardrails.LLMOutput, cc.step, m.Name, func() string { return guardrails.ChatOutputText(b) }); v != nil {
+	if v := s.guard(ctx, w, cc.call, guardrails.LLMOutput, cc.step, m.Name, func() string { return guardrails.ChatOutputText(b) }); v != nil {
 		httpError(w, http.StatusBadRequest, "guardrail_denied", guardrailMessage(v))
 		return chatResult{done: true, usage: parsed.Usage, status: http.StatusBadRequest}
 	}

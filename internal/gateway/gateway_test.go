@@ -117,6 +117,7 @@ func newFakeMCP(t *testing.T) *fakeMCP {
 }
 
 type harness struct {
+	srv     *Server
 	gw, adm *httptest.Server
 	gov     *governor.Governor
 	led     *ledger.Ledger
@@ -138,12 +139,17 @@ func newHarness(t *testing.T, yaml string) *harness {
 	h := &harness{gov: governor.New(cfg), led: ledger.New(nil)}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	gw := New(cfg, auth, h.gov, h.led, router.New(cfg), log)
+	h.srv = gw
+	t.Cleanup(gw.Close)
 	h.gw = httptest.NewServer(gw.Handler())
 	h.adm = httptest.NewServer(admin.New(h.gov, h.led, "").WithToolPins(gw.ToolPins()).WithQuotas(gw.Quotas()).Handler())
 	t.Cleanup(h.gw.Close)
 	t.Cleanup(h.adm.Close)
 	return h
 }
+
+// close stops background work, such as alert delivery, and waits for it.
+func (h *harness) close() { h.srv.Close() }
 
 func (h *harness) post(t *testing.T, path, key, run string, body any) (*http.Response, []byte) {
 	t.Helper()

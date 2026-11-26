@@ -11,6 +11,13 @@ auth:
 ledger:
   path: stdout         # or a file path, e.g. /var/lib/agentgw/ledger.jsonl
   store_payloads: false
+  # Also export to an OpenTelemetry collector (OTLP/HTTP, JSON): every
+  # event as a log record for your SIEM, every model, tool, service and
+  # agent call as a span with gen_ai.* attributes in the caller's trace.
+  # otlp:
+  #   endpoint: http://otel-collector.observability.svc:4318
+  #   headers_env: OTLP_HEADERS      # "k1=v1,k2=v2"
+  #   flush_interval: 2s
 
 run_idle_ttl: 1h
 
@@ -46,12 +53,46 @@ guardrails:
     - name: no-credentials
       stages: [llm_input, llm_output, tool_result]
       regex: '(?i)(api[_-]?key|secret[_-]?key|password)\s*[:=]'
+    # Built-in heuristic for the familiar injection phrasings ("ignore
+    # previous instructions", requests for the system prompt, jailbreak
+    # personas, chat-template tokens). Tool results are where injected
+    # instructions usually arrive.
+    - name: prompt-injection
+      stages: [llm_input, tool_result]
+      detector: prompt_injection
     # An external guardrail service, such as NVIDIA NeMo Guardrails behind
     # a small adapter. It receives {check, stage, agent, run_id, text} and
     # answers {"allow": bool, "reason": "..."}.
     # - name: jailbreak
     #   stages: [llm_input]
     #   webhook: {url: "http://guardrails.inference.svc:8000/check", timeout: 2s, on_error: deny}
+
+# Rate limits smooth traffic per minute with a token bucket: a minute's
+# allowance can be used as a burst, and steady traffic at the limit is never
+# refused. Tokens are charged when a call finishes. Refusals are HTTP 429
+# with Retry-After, or JSON-RPC -32008 for MCP.
+rate_limits:
+  - name: per-agent-rpm
+    scope: agent
+    requests_per_minute: 120
+    tokens_per_minute: 400000
+  - name: per-user-rpm
+    scope: user
+    requests_per_minute: 30
+
+# Audit-only (shadow) mode: run beside an existing gateway and see what
+# agentgw would refuse before it refuses anything. Listed areas record
+# their denials with audit_only: true, report them in X-Agent-Would-Deny,
+# and let the call through. Areas: policy, tool_pinning, quotas,
+# rate_limits, guardrails, or all. Run budgets and loops always enforce.
+enforcement:
+  audit_only: []
+
+# Alerts fire once per threshold as a run's dollar or token budget, or a
+# quota, fills up: a budget.alert ledger event and an optional webhook.
+alerts:
+  thresholds: [0.5, 0.8, 1.0]
+  # webhook: {url: "https://hooks.example.com/agentgw", auth_header_env: ALERT_WEBHOOK_AUTH}
 
 # Quotas cap what an agent, or a person, uses over time, across all of
 # their runs. Windows are UTC calendar periods: minute, hour, day, month.

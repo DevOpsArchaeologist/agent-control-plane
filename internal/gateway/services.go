@@ -43,13 +43,13 @@ func (s *Server) handleService(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "invalid_path", "path traversal is not allowed")
 		return
 	}
-	if !policy.Service(c.agent, name) {
-		s.record(c, ledger.Event{Type: ledger.PolicyDeny, Target: name, Reason: "service not allowed"})
+	if !policy.Service(c.agent, name) &&
+		s.deny(w, c, "policy", ledger.Event{Type: ledger.PolicyDeny, Target: name, Reason: "service not allowed"}) {
 		httpError(w, http.StatusForbidden, "policy_denied", "agent "+c.agent.ID+" may not use service "+name)
 		return
 	}
-	if !policy.Match(svc.Paths, path) {
-		s.record(c, ledger.Event{Type: ledger.PolicyDeny, Target: name, Reason: "path not allowed", Detail: map[string]any{"path": path}})
+	if !policy.Match(svc.Paths, path) &&
+		s.deny(w, c, "policy", ledger.Event{Type: ledger.PolicyDeny, Target: name, Reason: "path not allowed", Detail: map[string]any{"path": path}}) {
 		httpError(w, http.StatusForbidden, "policy_denied", "path "+path+" is not allowed on service "+name)
 		return
 	}
