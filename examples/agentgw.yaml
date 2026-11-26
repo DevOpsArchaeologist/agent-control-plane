@@ -34,6 +34,24 @@ loop_detection:
 
 guardrails:
   redact_pii: true           # applies to models marked external: true
+  # Checks run on prompts (llm_input), non-streaming model output
+  # (llm_output), MCP tool arguments (tool_args) and tool results
+  # (tool_result). A check fires when its regex, any contains phrase
+  # (case-insensitive) or its webhook says so. action: deny blocks the call;
+  # action: log records guardrail.flagged and lets it through.
+  checks:
+    - name: no-destructive-sql
+      stages: [tool_args]
+      contains: ["drop table", "truncate table"]
+    - name: no-credentials
+      stages: [llm_input, llm_output, tool_result]
+      regex: '(?i)(api[_-]?key|secret[_-]?key|password)\s*[:=]'
+    # An external guardrail service, such as NVIDIA NeMo Guardrails behind
+    # a small adapter. It receives {check, stage, agent, run_id, text} and
+    # answers {"allow": bool, "reason": "..."}.
+    # - name: jailbreak
+    #   stages: [llm_input]
+    #   webhook: {url: "http://guardrails.inference.svc:8000/check", timeout: 2s, on_error: deny}
 
 # Quotas cap what an agent, or a person, uses over time, across all of
 # their runs. Windows are UTC calendar periods: minute, hour, day, month.
@@ -102,8 +120,24 @@ models:
     external: true             # PII is redacted before reaching it
     context_window: 400000
     affinity: none
+    # One public endpoint, so retry rate limits and 5xx with backoff.
+    # Retry-After is honored; if it asks for longer than max_backoff, the
+    # call fails fast. Retries happen inside one run step.
+    retry: {attempts: 2, backoff: 250ms, max_backoff: 5s}
+    # Identical non-streaming requests from the same agent are answered
+    # from memory for ttl, at no cost. They still count as run steps, so
+    # loop detection still sees them. Clients can send Cache-Control: no-cache.
+    cache: {ttl: 10m, max_entries: 1000}
     price_input_per_m: 0.25
     price_output_per_m: 2.00
+
+  # A routed model: agents ask for "planner"; each run goes to one target
+  # by weight and stays there, so a task never switches models halfway.
+  # Use it for canaries and A/B tests. The ledger records routed_from.
+  - name: planner
+    targets:
+      - {model: nemotron-super, weight: 90}
+      - {model: gpt-oss-120b, weight: 10}
 
 mcp_servers:
   - name: jira

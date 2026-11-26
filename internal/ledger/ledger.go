@@ -31,6 +31,8 @@ const (
 	GovernorHalt     = "governor.halt"
 	LoopWarn         = "governor.loop_warn"
 	PIIRedacted      = "guardrail.pii_redacted"
+	GuardrailBlocked = "guardrail.blocked"
+	GuardrailFlagged = "guardrail.flagged"
 	AdminHalt        = "admin.halt"
 )
 

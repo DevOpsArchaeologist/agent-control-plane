@@ -11,6 +11,7 @@ import (
 	"context"
 	"hash/fnv"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"sort"
 	"strconv"
@@ -39,6 +40,7 @@ type model struct {
 type Router struct {
 	models   map[string]*model
 	services map[string]*model
+	routes   map[string][]config.Target
 	now      func() time.Time
 	lookup   func(ctx context.Context, host string) ([]string, error)
 }
@@ -46,10 +48,13 @@ type Router struct {
 // New builds a router from config. Static backends are used until DNS
 // discovery (if configured) returns results.
 func New(cfg *config.Config) *Router {
-	r := &Router{models: map[string]*model{}, services: map[string]*model{},
+	r := &Router{models: map[string]*model{}, services: map[string]*model{}, routes: map[string][]config.Target{},
 		now: time.Now, lookup: net.DefaultResolver.LookupHost}
 	for _, m := range cfg.Models {
 		r.models[m.Name] = newEntry(m, m.Backends)
+		if m.Routed() {
+			r.routes[m.Name] = m.Targets
+		}
 	}
 	for _, sv := range cfg.Services {
 		r.services[sv.Name] = newEntry(config.Model{
@@ -130,6 +135,36 @@ func (r *Router) Model(name string) (config.Model, bool) {
 		return config.Model{}, false
 	}
 	return m.cfg, true
+}
+
+// Pick resolves a routed model to one of its targets. With affinity "run"
+// (the default) a run always gets the same target, so a task never changes
+// models halfway; with "none" each call is drawn afresh. Targets are chosen
+// in proportion to their weights. For a model without targets, Pick returns
+// the name unchanged and false.
+func (r *Router) Pick(name, runID string) (string, bool) {
+	targets, ok := r.routes[name]
+	if !ok {
+		return name, false
+	}
+	total := 0
+	for _, t := range targets {
+		total += t.Weight
+	}
+	var x uint64
+	if r.models[name].cfg.Affinity == "none" {
+		x = rand.Uint64() //nolint:gosec // G404: load spreading, not security
+	} else {
+		x = score(runID, name)
+	}
+	n := int(x % uint64(total)) //nolint:gosec // G115: total > 0 by validation
+	for _, t := range targets {
+		if n < t.Weight {
+			return t.Model, true
+		}
+		n -= t.Weight
+	}
+	return targets[len(targets)-1].Model, true
 }
 
 // Candidates returns a chat model's backend base URLs, in the order to try

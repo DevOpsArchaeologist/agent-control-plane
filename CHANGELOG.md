@@ -8,6 +8,21 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Retries for models and services: `retry: {attempts, backoff,
+  max_backoff, on_status}`. Exponential backoff, `Retry-After` honored,
+  fails fast when the upstream asks for longer than `max_backoff`. Retries
+  stay inside one run step and are recorded as `retries` on the call.
+- Routed models: `targets: [{model, weight}]` sends each run to one target
+  by weight and keeps it there (affinity `none` draws per call). The
+  ledger records `routed_from`.
+- Guardrail checks: `guardrails.checks` with `regex`, `contains` or a
+  `webhook`, at `llm_input`, `llm_output`, `tool_args` and `tool_result`,
+  with action `deny` or `log`. Denials are HTTP 400 `guardrail_denied` or
+  JSON-RPC -32007; events `guardrail.blocked` and `guardrail.flagged`
+  never copy the checked text.
+- Response cache per model: `cache: {ttl, max_entries}` for identical
+  non-streaming requests from the same agent. `X-Agent-Cache` reports hit
+  or miss; `Cache-Control: no-cache` skips it.
 - Quotas per agent or per end user over UTC calendar windows (minute, hour,
   day, month): requests, tokens and dollars. Calls over quota get HTTP 429
   with `Retry-After`, or JSON-RPC error -32006 for MCP; usage is listed at

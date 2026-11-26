@@ -19,6 +19,7 @@ import (
 	"agentgw/internal/governor"
 	"agentgw/internal/ledger"
 	"agentgw/internal/policy"
+	"agentgw/internal/retry"
 )
 
 // handleService governs a call to a non-chat inference service, such as an
@@ -78,42 +79,63 @@ func (s *Server) handleService(w http.ResponseWriter, r *http.Request) {
 	}
 
 	start := time.Now()
-	detail := map[string]any{"path": path, "bytes_in": len(body)}
-	for _, backend := range s.rt.ServiceCandidates(name, c.rc.RunID) {
-		resp, err := s.serviceUpstream(r, c, svc, backend+path, body)
-		if err != nil || resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
-			if resp != nil {
-				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-				_ = resp.Body.Close()
+	round := -1
+	served := s.retryRounds(r.Context(), retryPolicy(svc.Retry), func() (bool, int, time.Duration) {
+		round++
+		status, after := -1, time.Duration(0) // -1: no backends, nothing to retry
+		for _, backend := range s.rt.ServiceCandidates(name, c.rc.RunID) {
+			resp, err := s.serviceUpstream(r, c, svc, backend+path, body)
+			if err != nil || resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+				status, after = 0, 0
+				if resp != nil {
+					status = resp.StatusCode
+					after = retry.ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+					_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+					_ = resp.Body.Close()
+				}
+				s.rt.MarkServiceDown(name, backend)
+				continue
 			}
-			s.rt.MarkServiceDown(name, backend)
-			continue
-		}
-		out, _ := io.ReadAll(io.LimitReader(resp.Body, maxBufferedResp))
-		_ = resp.Body.Close()
-		copyResponseHeaders(w.Header(), resp.Header)
-		w.WriteHeader(resp.StatusCode)
-		_, _ = w.Write(out)
+			out, _ := io.ReadAll(io.LimitReader(resp.Body, maxBufferedResp))
+			_ = resp.Body.Close()
+			copyResponseHeaders(w.Header(), resp.Header)
+			w.WriteHeader(resp.StatusCode)
+			_, _ = w.Write(out)
 
-		var parsed struct {
-			Usage usage `json:"usage"`
+			var parsed struct {
+				Usage usage `json:"usage"`
+			}
+			_ = json.Unmarshal(out, &parsed)
+			failed := resp.StatusCode >= 400
+			usd := 0.0
+			if !failed {
+				usd = svc.PricePerCall
+			}
+			s.record(c, ledger.Event{Type: ledger.ServiceCall, Step: step, Target: name, Backend: backend,
+				Fingerprint: fp, TokensIn: parsed.Usage.PromptTokens, CostUSD: usd,
+				LatencyMS: time.Since(start).Milliseconds(), Status: strconv.Itoa(resp.StatusCode),
+				Detail: serviceDetail(path, body, round)})
+			s.complete(c, governor.Usage{TokensIn: parsed.Usage.PromptTokens, CostUSD: usd}, failed)
+			return true, 0, 0
 		}
-		_ = json.Unmarshal(out, &parsed)
-		failed := resp.StatusCode >= 400
-		usd := 0.0
-		if !failed {
-			usd = svc.PricePerCall
-		}
-		s.record(c, ledger.Event{Type: ledger.ServiceCall, Step: step, Target: name, Backend: backend,
-			Fingerprint: fp, TokensIn: parsed.Usage.PromptTokens, CostUSD: usd,
-			LatencyMS: time.Since(start).Milliseconds(), Status: strconv.Itoa(resp.StatusCode), Detail: detail})
-		s.complete(c, governor.Usage{TokensIn: parsed.Usage.PromptTokens, CostUSD: usd}, failed)
+		return false, status, after
+	})
+	if served {
 		return
 	}
 	s.record(c, ledger.Event{Type: ledger.ServiceCall, Step: step, Target: name, Fingerprint: fp,
-		LatencyMS: time.Since(start).Milliseconds(), Status: "error", Reason: "all backends failed", Detail: detail})
+		LatencyMS: time.Since(start).Milliseconds(), Status: "error", Reason: "all backends failed",
+		Detail: serviceDetail(path, body, round)})
 	s.complete(c, governor.Usage{}, true)
 	httpError(w, http.StatusBadGateway, "upstream_unavailable", "all backends for service "+name+" failed")
+}
+
+func serviceDetail(path string, body []byte, retries int) map[string]any {
+	d := map[string]any{"path": path, "bytes_in": len(body)}
+	if retries > 0 {
+		d["retries"] = retries
+	}
+	return d
 }
 
 // serviceUpstream forwards the body unchanged with the client's content

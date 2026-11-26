@@ -15,6 +15,7 @@ import (
 
 	"agentgw/internal/config"
 	"agentgw/internal/governor"
+	"agentgw/internal/guardrails"
 	"agentgw/internal/ledger"
 	"agentgw/internal/policy"
 	"agentgw/internal/toolpin"
@@ -112,6 +113,10 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 		}
 	}
 
+	if v := s.guard(r.Context(), c, guardrails.ToolArgs, 0, target, func() string { return string(p.Arguments) }); v != nil {
+		rpcError(w, req.ID, rpcGuardrailDenied, guardrailMessage(v), map[string]any{"check": v.Check})
+		return
+	}
 	if s.overQuota(w, c, target, rpcID(req.ID)) {
 		return
 	}
@@ -133,6 +138,10 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 	sideEffect := policy.Match(srv.SideEffectTools, p.Name)
 	if sideEffect {
 		if cachedMsg, _, ok := s.gov.Cached(c.rc.RunID, fp); ok {
+			if s.toolResultDenied(w, r, c, req, step, target, cachedMsg) {
+				s.complete(c, governor.Usage{}, true)
+				return
+			}
 			out := withID(cachedMsg, req.ID)
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set(HeaderDedup, "hit")
@@ -159,6 +168,12 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 	if sideEffect && !failed && msg != nil {
 		s.gov.Remember(c.rc.RunID, fp, msg, "application/json")
 	}
+	if s.toolResultDenied(w, r, c, req, step, target, msg) {
+		s.record(c, ledger.Event{Type: ledger.ToolCall, Step: step, Target: target, Fingerprint: fp,
+			LatencyMS: time.Since(start).Milliseconds(), Status: "guardrail_denied", Detail: detail})
+		s.complete(c, governor.Usage{}, true)
+		return
+	}
 	copyResponseHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(b)
@@ -170,6 +185,17 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 	s.record(c, ledger.Event{Type: ledger.ToolCall, Step: step, Target: target, Fingerprint: fp,
 		LatencyMS: time.Since(start).Milliseconds(), Status: status, Detail: detail})
 	s.complete(c, governor.Usage{}, failed)
+}
+
+// toolResultDenied runs tool_result checks and, on a denial, answers with
+// a JSON-RPC error instead of the result. The tool has already run.
+func (s *Server) toolResultDenied(w http.ResponseWriter, r *http.Request, c *call, req rpcRequest, step int, target string, msg []byte) bool {
+	v := s.guard(r.Context(), c, guardrails.ToolResult, step, target, func() string { return guardrails.ToolResultText(msg) })
+	if v == nil {
+		return false
+	}
+	rpcError(w, req.ID, rpcGuardrailDenied, guardrailMessage(v), map[string]any{"check": v.Check})
+	return true
 }
 
 // mcpToolsList hides tools the agent may not call.

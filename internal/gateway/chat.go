@@ -11,13 +11,16 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
+	"agentgw/internal/cache"
 	"agentgw/internal/config"
 	"agentgw/internal/governor"
 	"agentgw/internal/guardrails"
 	"agentgw/internal/ledger"
 	"agentgw/internal/policy"
+	"agentgw/internal/retry"
 	"agentgw/internal/runctx"
 )
 
@@ -60,6 +63,11 @@ type chatCall struct {
 	streaming bool
 	start     time.Time
 	trimmed   int // messages removed for the model being tried
+	// routedFrom is the routed model name the agent asked for, and target
+	// the model the run was routed to; both empty without routing.
+	routedFrom, target string
+	// cacheRead and cacheWrite follow the client's Cache-Control.
+	cacheRead, cacheWrite bool
 }
 
 type outcome int
@@ -98,6 +106,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if v := s.guard(r.Context(), c, guardrails.LLMInput, 0, name, func() string { return guardrails.ChatInputText(req) }); v != nil {
+		httpError(w, http.StatusBadRequest, "guardrail_denied", guardrailMessage(v))
+		return
+	}
 	if s.overQuota(w, c, name, nil) {
 		return
 	}
@@ -118,7 +130,14 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	streaming, _ := req["stream"].(bool)
-	cc := &chatCall{call: c, raw: raw, requested: name, fp: fp, step: step, streaming: streaming, start: time.Now()}
+	cacheCtl := strings.ToLower(r.Header.Get("Cache-Control"))
+	cc := &chatCall{call: c, raw: raw, requested: name, fp: fp, step: step, streaming: streaming, start: time.Now(),
+		cacheRead:  !strings.Contains(cacheCtl, "no-cache") && !strings.Contains(cacheCtl, "no-store"),
+		cacheWrite: !strings.Contains(cacheCtl, "no-store")}
+	if target, routed := s.rt.Pick(name, c.rc.RunID); routed {
+		m, _ = s.rt.Model(target)
+		cc.routedFrom, cc.target = name, target
+	}
 	overflowed, est := false, 0
 	for _, mm := range s.modelChain(m) {
 		out, e := s.chatModel(w, r.Context(), cc, mm)
@@ -162,38 +181,74 @@ func (s *Server) chatModel(w http.ResponseWriter, ctx context.Context, cc *chatC
 	s.redact(cc, mm, req)
 	body, _ := json.Marshal(req)
 
-	for _, backend := range s.rt.Candidates(mm.Name, cc.rc.RunID) {
-		res := s.tryChat(w, ctx, cc, mm, backend, body)
-		if res.overflow {
-			// Trim once using the limit the backend reported, then give up
-			// on this model.
-			if trimmed || mm.ContextOverflow == "fallback" || res.limit == 0 ||
-				!s.fitContext(ctx, cc, mm, req, res.limit, est) {
-				return overflow, est
-			}
-			trimmed = true
-			body, _ = json.Marshal(req)
-			if res = s.tryChat(w, ctx, cc, mm, backend, body); res.overflow {
-				return overflow, est
-			}
+	key := ""
+	if ch := s.caches[mm.Name]; ch != nil && !cc.streaming {
+		key = cache.Key([]byte(cc.agent.ID), []byte(mm.Name), body)
+		if cached, ok := ch.Get(key); ok && cc.cacheRead {
+			s.serveCached(w, cc, mm, cached)
+			return served, est
 		}
-		if !res.done {
-			s.rt.MarkDown(mm.Name, backend)
-			continue
-		}
-		usd := cost(mm, res.usage)
-		s.record(cc.call, ledger.Event{
-			Type: ledger.LLMCall, Step: cc.step, Target: mm.Name, Backend: backend, Fingerprint: cc.fp,
-			TokensIn: res.usage.PromptTokens, TokensOut: res.usage.CompletionTokens, CostUSD: usd,
-			LatencyMS: time.Since(cc.start).Milliseconds(), Status: strconv.Itoa(res.status),
-			Detail: fallbackDetail(cc.requested, mm.Name),
-		})
-		s.complete(cc.call, governor.Usage{
-			TokensIn: res.usage.PromptTokens, TokensOut: res.usage.CompletionTokens, CostUSD: usd,
-		}, res.status >= 400)
-		return served, est
+		w.Header().Set(HeaderCache, "miss")
 	}
-	return unavailable, est
+
+	out, round := unavailable, -1
+	s.retryRounds(ctx, retryPolicy(mm.Retry), func() (bool, int, time.Duration) {
+		round++
+		status, after := -1, time.Duration(0) // -1: no backends, nothing to retry
+		for _, backend := range s.rt.Candidates(mm.Name, cc.rc.RunID) {
+			res := s.tryChat(w, ctx, cc, mm, backend, body)
+			if res.overflow {
+				// Trim once using the limit the backend reported, then give up
+				// on this model.
+				if trimmed || mm.ContextOverflow == "fallback" || res.limit == 0 ||
+					!s.fitContext(ctx, cc, mm, req, res.limit, est) {
+					out = overflow
+					return true, 0, 0
+				}
+				trimmed = true
+				body, _ = json.Marshal(req)
+				if res = s.tryChat(w, ctx, cc, mm, backend, body); res.overflow {
+					out = overflow
+					return true, 0, 0
+				}
+			}
+			if !res.done {
+				s.rt.MarkDown(mm.Name, backend)
+				status, after = res.status, res.retryAfter
+				continue
+			}
+			usd := cost(mm, res.usage)
+			s.record(cc.call, ledger.Event{
+				Type: ledger.LLMCall, Step: cc.step, Target: mm.Name, Backend: backend, Fingerprint: cc.fp,
+				TokensIn: res.usage.PromptTokens, TokensOut: res.usage.CompletionTokens, CostUSD: usd,
+				LatencyMS: time.Since(cc.start).Milliseconds(), Status: strconv.Itoa(res.status),
+				Detail: cc.detail(mm.Name, round, false),
+			})
+			s.complete(cc.call, governor.Usage{
+				TokensIn: res.usage.PromptTokens, TokensOut: res.usage.CompletionTokens, CostUSD: usd,
+			}, res.status >= 400)
+			if key != "" && cc.cacheWrite && res.status == http.StatusOK && res.body != nil {
+				s.caches[mm.Name].Put(key, res.body)
+			}
+			out = served
+			return true, 0, 0
+		}
+		return false, status, after
+	})
+	return out, est
+}
+
+// serveCached answers from the response cache. The call still counts as a
+// step, so loop detection sees it, but it costs nothing.
+func (s *Server) serveCached(w http.ResponseWriter, cc *chatCall, mm config.Model, body []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set(HeaderCache, "hit")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+	s.record(cc.call, ledger.Event{Type: ledger.LLMCall, Step: cc.step, Target: mm.Name, Backend: "cache",
+		Fingerprint: cc.fp, LatencyMS: time.Since(cc.start).Milliseconds(), Status: "200",
+		Detail: cc.detail(mm.Name, 0, true)})
+	s.complete(cc.call, governor.Usage{}, false)
 }
 
 // buildRequest decodes a fresh copy of the client body for one model.
@@ -255,11 +310,29 @@ func (s *Server) redact(cc *chatCall, mm config.Model, req map[string]any) {
 	}
 }
 
-func fallbackDetail(requested, served string) map[string]any {
-	if requested == served {
+// detail describes how a call was served: the route, any fallback, the
+// number of retries and a cache hit.
+func (cc *chatCall) detail(served string, retries int, cacheHit bool) map[string]any {
+	d := map[string]any{}
+	switch {
+	case cc.routedFrom != "":
+		d["routed_from"] = cc.routedFrom
+		if served != cc.target {
+			d["fallback_from"] = cc.target
+		}
+	case served != cc.requested:
+		d["fallback_from"] = cc.requested
+	}
+	if retries > 0 {
+		d["retries"] = retries
+	}
+	if cacheHit {
+		d["cache"] = "hit"
+	}
+	if len(d) == 0 {
 		return nil
 	}
-	return map[string]any{"fallback_from": requested}
+	return d
 }
 
 // complete reports usage to the governor and records a halt if a budget
@@ -293,6 +366,10 @@ type chatResult struct {
 	limit    int  // the context limit the backend reported, if any
 	usage    usage
 	status   int
+	// retryAfter is the backend's Retry-After on a 429 or 5xx.
+	retryAfter time.Duration
+	// body is the full non-streaming response that was relayed, if any.
+	body []byte
 }
 
 // tryChat sends the request to one backend. Unless done is set, nothing
@@ -324,7 +401,7 @@ func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, cc *chatCal
 	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		s.log.Warn("backend status", "model", m.Name, "backend", backend, "status", resp.StatusCode)
-		return chatResult{status: resp.StatusCode}
+		return chatResult{status: resp.StatusCode, retryAfter: retry.ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now())}
 	}
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -340,18 +417,26 @@ func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, cc *chatCal
 	if cc.trimmed > 0 {
 		w.Header().Set(HeaderContextTrimmed, strconv.Itoa(cc.trimmed))
 	}
-	copyResponseHeaders(w.Header(), resp.Header)
-	w.WriteHeader(resp.StatusCode)
 	if cc.streaming {
+		copyResponseHeaders(w.Header(), resp.Header)
+		w.WriteHeader(resp.StatusCode)
 		return chatResult{done: true, usage: relaySSE(w, resp.Body), status: resp.StatusCode}
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxBufferedResp))
-	_, _ = w.Write(b)
 	var parsed struct {
 		Usage usage `json:"usage"`
 	}
 	_ = json.Unmarshal(b, &parsed)
-	return chatResult{done: true, usage: parsed.Usage, status: resp.StatusCode}
+	// Output checks need the whole response, so they run on non-streaming
+	// calls only. A withheld response was still paid for.
+	if v := s.guard(ctx, cc.call, guardrails.LLMOutput, cc.step, m.Name, func() string { return guardrails.ChatOutputText(b) }); v != nil {
+		httpError(w, http.StatusBadRequest, "guardrail_denied", guardrailMessage(v))
+		return chatResult{done: true, usage: parsed.Usage, status: http.StatusBadRequest}
+	}
+	copyResponseHeaders(w.Header(), resp.Header)
+	w.WriteHeader(resp.StatusCode)
+	_, _ = w.Write(b)
+	return chatResult{done: true, usage: parsed.Usage, status: resp.StatusCode, body: b}
 }
 
 // relaySSE streams server-sent events to the client and extracts the usage
