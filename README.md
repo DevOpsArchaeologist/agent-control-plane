@@ -76,6 +76,9 @@ make build
   delegation depth. Agents a run delegates to share its budget.
 - Loop detection: the same call repeated, two agents cycling (A, B, A, B),
   or a streak of failed calls. Configurable to halt or warn.
+- Quotas per agent or per user: requests, tokens or dollars per minute,
+  hour, day or month, across all of their tasks. A call over quota gets
+  HTTP 429 with `Retry-After`.
 - Default-deny access to models, tools, services and peer agents, per
   agent, with glob rules. Denied MCP tools are hidden from `tools/list`.
 - Tool pinning: agentgw fingerprints every MCP tool definition it relays.
@@ -95,8 +98,8 @@ make build
 - Routing for self-hosted models: each run sticks to one vLLM or NIM pod
   to reuse its KV cache, and failing pods are skipped.
 
-Operators can list runs, inspect one, halt one, approve calls and review
-changed tools through the admin API on a separate port. Prometheus metrics are on `/metrics`.
+Operators can list runs, inspect one, halt one, approve calls, review
+changed tools and see quota usage through the admin API on a separate port. Prometheus metrics are on `/metrics`.
 
 ## How it compares
 
@@ -107,6 +110,8 @@ In-process libraries such as TokenOps cap a run inside one agent, which a
 buggy agent can bypass. agentgateway has strong MCP authorization and is
 the closest project, but it has no run context. agentgw's difference is
 one run enforced in the network path across model, tool and agent traffic.
+[docs/COMPARISON.md](docs/COMPARISON.md) has the feature-by-feature table,
+including where agentgw is behind.
 
 ## Limits
 

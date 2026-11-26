@@ -83,7 +83,7 @@ func run() error {
 		Handler:           gwServer.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	adminServer := admin.New(gov, led, token).WithToolPins(gwServer.ToolPins())
+	adminServer := admin.New(gov, led, token).WithToolPins(gwServer.ToolPins()).WithQuotas(gwServer.Quotas())
 	adm := &http.Server{
 		Addr:              cfg.AdminListen,
 		Handler:           adminServer.Handler(),

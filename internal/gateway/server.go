@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"agentgw/internal/config"
 	"agentgw/internal/governor"
 	"agentgw/internal/ledger"
+	"agentgw/internal/quota"
 	"agentgw/internal/router"
 	"agentgw/internal/runctx"
 	"agentgw/internal/toolpin"
@@ -50,6 +52,8 @@ type Server struct {
 	users *authn.Verifier
 	// pins holds each MCP server's approved tool definitions.
 	pins toolpin.Registry
+	// quotas limits usage per agent or user over calendar windows.
+	quotas *quota.Tracker
 }
 
 // New wires a gateway server.
@@ -62,9 +66,10 @@ func New(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
 			MaxIdleConnsPerHost: 64,
 			IdleConnTimeout:     90 * time.Second,
 		}},
-		mcp:   map[string]config.MCPServer{},
-		pins:  toolpin.FromConfig(cfg.MCPServers),
-		peers: map[string]config.A2APeer{},
+		mcp:    map[string]config.MCPServer{},
+		pins:   toolpin.FromConfig(cfg.MCPServers),
+		quotas: quota.FromConfig(cfg.Quotas, time.Now),
+		peers:  map[string]config.A2APeer{},
 	}
 	for _, m := range cfg.MCPServers {
 		s.mcp[m.Name] = m
@@ -236,6 +241,7 @@ const (
 	rpcRunHalted        = -32003
 	rpcUpstreamError    = -32004
 	rpcToolChanged      = -32005
+	rpcQuotaExceeded    = -32006
 )
 
 func rpcError(w http.ResponseWriter, id json.RawMessage, code int, msg string, data any) {
@@ -327,3 +333,27 @@ func envHeader(name string) string {
 
 // ToolPins returns the MCP tool pin sets, for the admin API.
 func (s *Server) ToolPins() toolpin.Registry { return s.pins }
+
+// Quotas returns the quota tracker, for the admin API.
+func (s *Server) Quotas() *quota.Tracker { return s.quotas }
+
+// overQuota refuses a call when a quota is used up. It records the refusal
+// and writes an HTTP 429, or a JSON-RPC error when rpcID is not nil, and
+// returns true.
+func (s *Server) overQuota(w http.ResponseWriter, c *call, target string, rpcID json.RawMessage) bool {
+	err := s.quotas.Check(c.rc.AgentID, c.rc.UserID)
+	var ex *quota.Exceeded
+	if !errors.As(err, &ex) {
+		return false
+	}
+	s.record(c, ledger.Event{Type: ledger.QuotaExceeded, Target: target, Reason: ex.Error(),
+		Detail: map[string]any{"quota": ex.Rule, "reset_at": ex.ResetAt}})
+	if rpcID != nil {
+		rpcError(w, rpcID, rpcQuotaExceeded, ex.Error(), map[string]any{"quota": ex.Rule, "reset_at": ex.ResetAt})
+		return true
+	}
+	retry := int(time.Until(ex.ResetAt).Seconds()) + 1
+	w.Header().Set("Retry-After", strconv.Itoa(max(retry, 1)))
+	httpError(w, http.StatusTooManyRequests, "quota_exceeded", ex.Error())
+	return true
+}

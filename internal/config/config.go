@@ -54,6 +54,20 @@ type Config struct {
 	MCPServers    []MCPServer  `yaml:"mcp_servers"`
 	A2APeers      []A2APeer    `yaml:"a2a_peers"`
 	Services      []Service    `yaml:"services"`
+	// Quotas limit usage per agent or per user over calendar windows.
+	Quotas []Quota `yaml:"quotas"`
+}
+
+// Quota limits requests, tokens or dollars per agent or per end user over a
+// UTC calendar window. Zero limits are not enforced.
+type Quota struct {
+	Name        string   `yaml:"name"`
+	Scope       string   `yaml:"scope"`  // agent or user
+	Period      string   `yaml:"period"` // minute, hour, day or month
+	Agents      []string `yaml:"agents"` // agent ID globs; empty means all agents
+	MaxRequests int64    `yaml:"max_requests"`
+	MaxTokens   int64    `yaml:"max_tokens"`
+	MaxCostUSD  float64  `yaml:"max_cost_usd"`
 }
 
 // Service is a non-chat inference endpoint, such as an NVIDIA NIM for OCR,
@@ -441,6 +455,9 @@ func (c *Config) validate() error {
 	if err := c.validateServices(seen); err != nil {
 		return err
 	}
+	if err := c.validateQuotas(); err != nil {
+		return err
+	}
 	for _, s := range c.MCPServers {
 		if s.Name == "" || s.URL == "" {
 			return fmt.Errorf("mcp server needs name and url")
@@ -621,6 +638,34 @@ func validatePinning(server string, p ToolPinning) error {
 	for tool, h := range p.Pins {
 		if !pinHash.MatchString(h) {
 			return fmt.Errorf("mcp server %q: pin for tool %q must be sha256:<64 hex>, got %q", server, tool, h)
+		}
+	}
+	return nil
+}
+
+func (c *Config) validateQuotas() error {
+	seen := map[string]bool{}
+	for _, q := range c.Quotas {
+		if q.Name == "" {
+			return fmt.Errorf("quota with empty name")
+		}
+		if seen[q.Name] {
+			return fmt.Errorf("duplicate quota %q", q.Name)
+		}
+		seen[q.Name] = true
+		if q.Scope != "agent" && q.Scope != "user" {
+			return fmt.Errorf("quota %q: scope must be agent or user, got %q", q.Name, q.Scope)
+		}
+		switch q.Period {
+		case "minute", "hour", "day", "month":
+		default:
+			return fmt.Errorf("quota %q: period must be minute, hour, day or month, got %q", q.Name, q.Period)
+		}
+		if q.MaxRequests < 0 || q.MaxTokens < 0 || q.MaxCostUSD < 0 {
+			return fmt.Errorf("quota %q: limits must not be negative", q.Name)
+		}
+		if q.MaxRequests == 0 && q.MaxTokens == 0 && q.MaxCostUSD == 0 {
+			return fmt.Errorf("quota %q: needs at least one of max_requests, max_tokens or max_cost_usd", q.Name)
 		}
 	}
 	return nil

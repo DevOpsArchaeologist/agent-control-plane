@@ -109,6 +109,9 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 		}
 	}
 
+	if s.overQuota(w, c, target, rpcID(req.ID)) {
+		return
+	}
 	step, warn, err := s.gov.Begin(c.rc.RunID, governor.Tool, fp)
 	if err != nil {
 		if s.halted(c, err, target) {
@@ -374,4 +377,12 @@ func filterTools(a *config.Agent, server string, pins *toolpin.Set, msg []byte,
 		return msg
 	}
 	return out
+}
+
+// rpcID returns id, or JSON null for a notification, so it is never nil.
+func rpcID(id json.RawMessage) json.RawMessage {
+	if len(id) == 0 {
+		return json.RawMessage("null")
+	}
+	return id
 }

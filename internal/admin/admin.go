@@ -13,6 +13,7 @@ import (
 
 	"agentgw/internal/governor"
 	"agentgw/internal/ledger"
+	"agentgw/internal/quota"
 	"agentgw/internal/toolpin"
 )
 
@@ -22,6 +23,7 @@ type Server struct {
 	led   *ledger.Ledger
 	token string
 	pins  toolpin.Registry
+	quota *quota.Tracker
 }
 
 // New builds an admin server. An empty token disables authentication; the
@@ -36,6 +38,12 @@ func (a *Server) WithToolPins(r toolpin.Registry) *Server {
 	return a
 }
 
+// WithQuotas enables the quota usage endpoint.
+func (a *Server) WithQuotas(t *quota.Tracker) *Server {
+	a.quota = t
+	return a
+}
+
 // Handler returns the admin HTTP handler.
 func (a *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -46,6 +54,7 @@ func (a *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /runs/{id}/halt", a.auth(a.haltRun))
 	mux.HandleFunc("POST /runs/{id}/approvals/{aid}", a.auth(a.approve))
 	mux.HandleFunc("GET /mcp/{server}/tools", a.auth(a.listToolPins))
+	mux.HandleFunc("GET /quotas", a.auth(a.listQuotas))
 	mux.HandleFunc("POST /mcp/{server}/tools/{tool}/approve", a.auth(a.approveTool))
 	return mux
 }
@@ -110,6 +119,15 @@ func (a *Server) approve(w http.ResponseWriter, r *http.Request) {
 	_ = a.led.Record(ledger.Event{Type: "approval.granted", RunID: id, AgentID: snap.RootAgent,
 		Detail: map[string]any{"approval_id": aid}})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "approved"})
+}
+
+// listQuotas reports usage in the current window for every quota key.
+func (a *Server) listQuotas(w http.ResponseWriter, _ *http.Request) {
+	if a.quota == nil {
+		writeJSON(w, http.StatusOK, []quota.Entry{})
+		return
+	}
+	writeJSON(w, http.StatusOK, a.quota.Entries())
 }
 
 func (a *Server) listToolPins(w http.ResponseWriter, r *http.Request) {

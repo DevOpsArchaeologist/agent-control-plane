@@ -14,3 +14,6 @@ demo/out/
 demo/ledger.jsonl
 demo/gateway.log
 demo/poisoned
+
+# rapid failure files from local runs
+**/testdata/rapid/

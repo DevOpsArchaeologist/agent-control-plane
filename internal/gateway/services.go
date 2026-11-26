@@ -56,6 +56,9 @@ func (s *Server) handleService(w http.ResponseWriter, r *http.Request) {
 	}
 	sum := sha256.Sum256(body)
 	fp := governor.Fingerprint("service", name, path, hex.EncodeToString(sum[:]))
+	if s.overQuota(w, c, name, nil) {
+		return
+	}
 	step, warn, err := s.gov.Begin(c.rc.RunID, governor.Service, fp)
 	if err != nil {
 		if s.halted(c, err, name) {
