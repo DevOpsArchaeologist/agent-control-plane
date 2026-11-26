@@ -32,6 +32,8 @@ lint: headers ## Run golangci-lint and check license headers
 headers: ## Check scripts, Makefile and Dockerfile carry the license header (Go files are checked by goheader)
 	@missing=$$(git ls-files '*.sh' '*.py' Makefile Dockerfile | xargs grep -L 'SPDX-License-Identifier: Apache-2.0'); \
 	if [ -n "$$missing" ]; then echo "missing license header:"; echo "$$missing"; exit 1; fi
+	@leaked=$$(git grep -l 'Licensed under the agentgw Enterprise License' -- ':!LICENSING.md' ':!Makefile' || true); \
+	if [ -n "$$leaked" ]; then echo "enterprise code must not be in this repository:"; echo "$$leaked"; exit 1; fi
 
 .PHONY: fmt
 fmt: ## Format code

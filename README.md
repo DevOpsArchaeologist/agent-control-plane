@@ -139,6 +139,11 @@ These matter before you run it in production:
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues privately as
-described in [SECURITY.md](SECURITY.md).
+described in [SECURITY.md](SECURITY.md). Contributors sign the
+[CLA](CLA.md).
 
-Apache License 2.0.
+## License
+
+The core is [Apache License 2.0](LICENSE). Enterprise features are sold
+separately under a commercial license; see [LICENSING.md](LICENSING.md).
+The name is covered by the [trademark policy](TRADEMARKS.md).

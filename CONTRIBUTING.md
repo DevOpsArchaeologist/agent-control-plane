@@ -53,6 +53,14 @@ docs: explain run affinity
 
 Allowed types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
 
+### Contributor License Agreement
+
+Before your first pull request is merged, read the
+[Contributor License Agreement](CLA.md) and tick the CLA box in the pull
+request template. You keep the copyright in your work; the agreement lets
+the project relicense it, including in agentgw Enterprise (see
+[LICENSING.md](LICENSING.md)).
+
 ### Developer Certificate of Origin
 
 Every commit must be signed off to certify the
