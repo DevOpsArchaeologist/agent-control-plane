@@ -38,8 +38,30 @@ tidy: ## Verify go.mod and go.sum are tidy
 	go mod tidy
 	git diff --exit-code go.mod go.sum
 
+.PHONY: fuzz
+fuzz: ## Fuzz the token verifier and tool hashing
+	go test -run='^$$' -fuzz=FuzzVerify -fuzztime=30s ./internal/authn/
+	go test -run='^$$' -fuzz=FuzzHash -fuzztime=15s ./internal/toolpin/
+
+CHART        := charts/agentgw
+CHART_VALUES := $(CHART)/tests/values/base.yaml
+CRD_SCHEMAS  := https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+
+.PHONY: chart
+chart: ## Lint, unit-test and schema-validate the Helm chart (needs helm, helm-unittest, kubeconform)
+	helm lint $(CHART) --strict -f $(CHART_VALUES)
+	helm lint $(CHART) --strict -f examples/eks-values.yaml
+	helm lint $(CHART) --strict -f examples/nvidia-nim-values.yaml
+	kubeconform -strict -summary -kubernetes-version 1.31.0 examples/agents-networkpolicy.yaml
+	helm unittest $(CHART)
+	helm template agentgw $(CHART) -f $(CHART_VALUES) \
+		--set metrics.serviceMonitor.enabled=true --set networkPolicy.enabled=true \
+		--set admin.existingSecret=agentgw-admin \
+		| kubeconform -strict -summary -kubernetes-version 1.31.0 \
+			-schema-location default -schema-location '$(CRD_SCHEMAS)'
+
 .PHONY: check
-check: lint test vuln ## Everything CI checks
+check: lint test vuln ## Everything CI checks for Go code (run `make chart` for the chart)
 
 .PHONY: docker
 docker: ## Build the container image

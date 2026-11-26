@@ -13,11 +13,13 @@ import (
 	"strings"
 	"time"
 
+	"agentgw/internal/authn"
 	"agentgw/internal/config"
 	"agentgw/internal/governor"
 	"agentgw/internal/ledger"
 	"agentgw/internal/router"
 	"agentgw/internal/runctx"
+	"agentgw/internal/toolpin"
 )
 
 const (
@@ -44,6 +46,10 @@ type Server struct {
 	log    *slog.Logger
 	mcp    map[string]config.MCPServer
 	peers  map[string]config.A2APeer
+	// users verifies end-user tokens; nil when user_auth has no issuers.
+	users *authn.Verifier
+	// pins holds each MCP server's approved tool definitions.
+	pins toolpin.Registry
 }
 
 // New wires a gateway server.
@@ -57,6 +63,7 @@ func New(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
 			IdleConnTimeout:     90 * time.Second,
 		}},
 		mcp:   map[string]config.MCPServer{},
+		pins:  toolpin.FromConfig(cfg.MCPServers),
 		peers: map[string]config.A2APeer{},
 	}
 	for _, m := range cfg.MCPServers {
@@ -64,6 +71,9 @@ func New(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
 	}
 	for _, p := range cfg.A2APeers {
 		s.peers[p.Name] = p
+	}
+	if len(cfg.UserAuth.Issuers) > 0 {
+		s.users = authn.New(cfg.UserAuth.Issuers, nil)
 	}
 	return s
 }
@@ -74,13 +84,31 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/chat/completions", s.handleChat)
 	mux.HandleFunc("GET /v1/models", s.handleModels)
 	mux.HandleFunc("/mcp/{server}", s.handleMCP)
+	mux.HandleFunc("POST /services/{name}/{path...}", s.handleService)
 	mux.HandleFunc("/a2a/{peer}", s.handleA2A)
 	mux.HandleFunc("/a2a/{peer}/{rest...}", s.handleA2A)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "ok\n")
 	})
+	mux.HandleFunc("GET /readyz", s.handleReady)
 	return mux
+}
+
+// handleReady reports whether the gateway can verify credentials, so
+// Kubernetes only routes traffic to replicas that can serve it.
+func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	if err := s.auth.Ready(r.Context()); err != nil {
+		httpError(w, http.StatusServiceUnavailable, "not_ready", "agent identity: "+err.Error())
+		return
+	}
+	if s.users != nil {
+		if err := s.users.Ready(r.Context()); err != nil {
+			httpError(w, http.StatusServiceUnavailable, "not_ready", "user identity: "+err.Error())
+			return
+		}
+	}
+	_, _ = io.WriteString(w, "ready\n")
 }
 
 // call is an authenticated request bound to a run.
@@ -94,7 +122,14 @@ type call struct {
 // failure it writes the response and returns nil.
 func (s *Server) identify(w http.ResponseWriter, r *http.Request) *call {
 	id, err := s.auth.Agent(r)
-	if err != nil {
+	switch {
+	case errors.Is(err, runctx.ErrIdentityUnavailable):
+		httpError(w, http.StatusServiceUnavailable, "identity_provider_unavailable", "credentials cannot be verified right now")
+		return nil
+	case errors.Is(err, runctx.ErrUnknownAgent):
+		httpError(w, http.StatusForbidden, "unknown_agent", err.Error())
+		return nil
+	case err != nil:
 		httpError(w, http.StatusUnauthorized, "unauthenticated", "missing or invalid agent credentials")
 		return nil
 	}
@@ -105,15 +140,67 @@ func (s *Server) identify(w http.ResponseWriter, r *http.Request) *call {
 	}
 	rc := runctx.FromRequest(r, id)
 	w.Header().Set(runctx.HeaderRunID, rc.RunID)
+	if s.users != nil && !s.verifyUser(w, r, &rc) {
+		return nil
+	}
 	c := &call{rc: rc, agent: agent}
-	depth, err := s.gov.Enter(rc)
+	entry, err := s.gov.Enter(rc)
 	if err != nil {
 		s.record(c, ledger.Event{Type: ledger.PolicyDeny, Reason: err.Error()})
 		httpError(w, http.StatusForbidden, "run_access_denied", err.Error())
 		return nil
 	}
-	c.depth = depth
+	c.depth = entry.Depth
+	c.rc.UserID = entry.UserID
 	return c
+}
+
+// verifyUser replaces the unauthenticated X-Agent-User header with the
+// user named by a verified token. A delegated agent may omit the token and
+// act for the run's user. On failure it writes the response.
+func (s *Server) verifyUser(w http.ResponseWriter, r *http.Request, rc *runctx.Context) bool {
+	rc.UserID, rc.UserVerified = "", false
+	raw := strings.TrimSpace(strings.TrimPrefix(r.Header.Get(s.cfg.UserAuth.Header), "Bearer "))
+	if raw == "" {
+		if !s.cfg.UserAuth.Required {
+			return true
+		}
+		if e, ok := s.gov.Member(rc.RunID, rc.AgentID); ok && e.Depth > 0 && e.UserID != "" {
+			return true
+		}
+		httpError(w, http.StatusUnauthorized, "user_token_required", "a user token is required in "+s.cfg.UserAuth.Header)
+		return false
+	}
+	id, err := s.users.Verify(r.Context(), raw)
+	if errors.Is(err, authn.ErrUnavailable) {
+		httpError(w, http.StatusServiceUnavailable, "identity_provider_unavailable", "user token cannot be verified right now")
+		return false
+	}
+	if err != nil {
+		httpError(w, http.StatusUnauthorized, "invalid_user_token", "user token rejected")
+		return false
+	}
+	user := id.Claim(s.cfg.UserAuth.Claim)
+	if !validUser(user) {
+		httpError(w, http.StatusUnauthorized, "invalid_user_token", "user token has no usable "+s.cfg.UserAuth.Claim+" claim")
+		return false
+	}
+	rc.UserID, rc.UserVerified = user, true
+	return true
+}
+
+// validUser accepts identifiers such as emails, which are later written to
+// headers and the ledger.
+func validUser(s string) bool {
+	if s == "" || len(s) > 256 {
+		return false
+	}
+	for _, c := range s {
+		if c < 0x20 || c == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // record fills run identity on an event and appends it to the ledger.
@@ -148,6 +235,7 @@ const (
 	rpcApprovalRequired = -32002
 	rpcRunHalted        = -32003
 	rpcUpstreamError    = -32004
+	rpcToolChanged      = -32005
 )
 
 func rpcError(w http.ResponseWriter, id json.RawMessage, code int, msg string, data any) {
@@ -236,3 +324,6 @@ func envHeader(name string) string {
 	}
 	return os.Getenv(name)
 }
+
+// ToolPins returns the MCP tool pin sets, for the admin API.
+func (s *Server) ToolPins() toolpin.Registry { return s.pins }

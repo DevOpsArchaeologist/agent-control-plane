@@ -1,0 +1,33 @@
+agentgw is installed in namespace {{ .Release.Namespace }}.
+
+Agents inside the cluster call:
+  http://{{ include "agentgw.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
+  (OpenAI API at /v1, MCP at /mcp/<server>, A2A at /a2a/<peer>)
+
+Agents sign in with a projected service-account token. Add to the agent pod:
+
+  volumes:
+    - name: agentgw-token
+      projected:
+        sources:
+          - serviceAccountToken:
+              audience: agentgw
+              expirationSeconds: 3600
+              path: token
+
+Mount it, and on every call send:
+  Authorization: Bearer <contents of the token file; re-read it, kubelet rotates it>
+  X-Agent-Run-ID: <the same ID for every call in one task>
+
+Each agent needs an entry in config.agents with
+  jwt_subject: system:serviceaccount:<namespace>:<service-account>
+{{- if .Values.admin.existingSecret }}
+
+Admin API: http://{{ include "agentgw.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.admin.port }}
+(Bearer token from secret {{ .Values.admin.existingSecret }})
+{{- else }}
+
+Admin API (localhost only, no token configured):
+  kubectl -n {{ .Release.Namespace }} port-forward deploy/{{ include "agentgw.fullname" . }} {{ .Values.admin.port }}
+  curl localhost:{{ .Values.admin.port }}/runs
+{{- end }}

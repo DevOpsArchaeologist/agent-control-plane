@@ -1,0 +1,58 @@
+suite: optional resources
+templates:
+  - servicemonitor.yaml
+  - networkpolicy.yaml
+values:
+  - ./values/base.yaml
+tests:
+  - it: renders no ServiceMonitor by default
+    template: servicemonitor.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: renders a ServiceMonitor for the metrics port when enabled
+    template: servicemonitor.yaml
+    set:
+      metrics.serviceMonitor.enabled: true
+    asserts:
+      - isKind:
+          of: ServiceMonitor
+      - equal:
+          path: spec.endpoints[0].port
+          value: metrics
+      - equal:
+          path: spec.endpoints[0].path
+          value: /metrics
+  - it: renders no NetworkPolicy by default
+    template: networkpolicy.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: admits only allowed namespaces to the gateway port
+    template: networkpolicy.yaml
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.allowedNamespaces: [agents]
+    asserts:
+      - isKind:
+          of: NetworkPolicy
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: agents
+      - contains:
+          path: spec.ingress[0].ports
+          content:
+            port: http
+            protocol: TCP
+  - it: admits only same-namespace pods when no namespaces are listed
+    template: networkpolicy.yaml
+    set:
+      networkPolicy.enabled: true
+    asserts:
+      - equal:
+          path: spec.ingress[0].from
+          value:
+            - podSelector: {}

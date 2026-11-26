@@ -26,6 +26,10 @@ const (
 	LLM Kind = iota
 	Tool
 	A2A
+	// Service is a call to a non-chat inference service (OCR, parsing,
+	// detection, embeddings). It counts as a step and is loop-checked
+	// with other actions, but not as a tool call.
+	Service
 )
 
 // HaltError is returned for any call on a halted run.
@@ -38,7 +42,18 @@ var (
 	ErrNotMember  = errors.New("run belongs to another agent and was not delegated to this one")
 	ErrDepth      = errors.New("delegation depth limit exceeded")
 	ErrUnknownRun = errors.New("unknown run")
+	// ErrUserMismatch is returned when a verified user tries to use a run
+	// that belongs to someone else.
+	ErrUserMismatch = errors.New("run belongs to a different user")
 )
+
+// Entry is a caller's standing in a run.
+type Entry struct {
+	// Depth is the caller's delegation depth as tracked by the gateway.
+	Depth int
+	// UserID is the user the run acts for.
+	UserID string
+}
 
 // Usage is what a completed call consumed.
 type Usage struct {
@@ -114,7 +129,7 @@ func New(cfg *config.Config) *Governor {
 // sight with the caller as root agent. It rejects agents that are neither
 // the root nor a delegated peer, and returns the caller's delegation depth
 // as tracked by the gateway (agent-supplied depth headers are not trusted).
-func (g *Governor) Enter(rc runctx.Context) (int, error) {
+func (g *Governor) Enter(rc runctx.Context) (Entry, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := g.now()
@@ -132,13 +147,34 @@ func (g *Governor) Enter(rc runctx.Context) (int, error) {
 	}
 	d, member := r.members[rc.AgentID]
 	if !member {
-		return 0, ErrNotMember
+		return Entry{}, ErrNotMember
+	}
+	// Unverified callers inherit the run's user; a verified caller must be
+	// that user.
+	if rc.UserVerified && rc.UserID != r.user {
+		return Entry{}, ErrUserMismatch
 	}
 	r.seen = now
 	if r.limits.MaxDelegationDepth > 0 && d > r.limits.MaxDelegationDepth {
-		return d, ErrDepth
+		return Entry{Depth: d, UserID: r.user}, ErrDepth
 	}
-	return d, nil
+	return Entry{Depth: d, UserID: r.user}, nil
+}
+
+// Member reports a caller's standing in an existing run without creating
+// or touching the run.
+func (g *Governor) Member(runID, agentID string) (Entry, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r, ok := g.runs[runID]
+	if !ok {
+		return Entry{}, false
+	}
+	d, ok := r.members[agentID]
+	if !ok {
+		return Entry{}, false
+	}
+	return Entry{Depth: d, UserID: r.user}, true
 }
 
 // Begin admits one governed call and returns its step number. warn is set

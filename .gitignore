@@ -4,3 +4,7 @@
 *.out
 coverage.*
 .env
+testdata/rapid/
+# Personal Claude Code permission settings
+.claude/settings.local.json
+.claude/settings.json

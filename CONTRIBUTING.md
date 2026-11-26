@@ -15,11 +15,14 @@ By taking part, you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 ## Development setup
 
 You need Go (the version in [`go.mod`](go.mod)), `golangci-lint` v2 and `make`.
+Chart changes also need `helm`, the `helm-unittest` plugin and `kubeconform`.
 
 ```bash
 git clone https://github.com/DevOpsArchaeologist/agent-control-plane.git
 cd agent-control-plane
-make check   # format check, lint, vet, race tests, vulnerability scan
+make check   # lint, race tests, vulnerability scan
+make chart   # Helm chart lint, unit tests and schema validation
+make fuzz    # fuzz the token verifier for 30 seconds
 make run     # build and start with examples/agentgw.yaml
 ```
 
@@ -29,7 +32,9 @@ Run `make help` to list all targets.
 
 1. Fork the repository and create a branch from `main`.
 2. Write a test that fails without your change, then make it pass.
-   Every behavior change needs a test. Gateway behavior is tested end to end
+   Every behavior change needs a test. Prefer property-based tests
+   ([rapid](https://pkg.go.dev/pgregory.net/rapid)) when a behavior holds for
+   a whole class of inputs. Gateway behavior is tested end to end
    in [`internal/gateway/gateway_test.go`](internal/gateway/gateway_test.go).
 3. Run `make check`. CI runs the same checks.
 4. Update [CHANGELOG.md](CHANGELOG.md) under **Unreleased** if users will notice the change.

@@ -95,22 +95,30 @@ func role(m any) string {
 	return r
 }
 
-// trimToFit removes the oldest conversation messages until the request fits
-// budget. Leading system and developer messages and the latest message are
-// always kept, and tool results are never left without the assistant
-// message that requested them. A system note tells the model that history
-// was removed. It returns the number of messages removed, or ok=false if
-// the request cannot fit.
-func trimToFit(req map[string]any, budget int) (removed int, ok bool) {
+// trimPlan splits a conversation into pinned messages (leading system and
+// developer messages), the oldest messages to drop, and the messages to keep.
+type trimPlan struct{ pinned, dropped, kept []any }
+
+// with assembles the conversation with note in place of the dropped messages.
+func (p trimPlan) with(note map[string]any) []any {
+	out := make([]any, 0, len(p.pinned)+1+len(p.kept))
+	out = append(out, p.pinned...)
+	out = append(out, note)
+	return append(out, p.kept...)
+}
+
+// planTrim chooses the oldest conversation messages to drop so that the
+// pinned messages, a note of noteTokens and the kept messages fit budget.
+// The latest message is always kept, and tool results are never kept
+// without the assistant message that requested them.
+func planTrim(req map[string]any, budget, noteTokens int) (trimPlan, bool) {
 	msgs, _ := req["messages"].([]any)
 	head := 0
 	for head < len(msgs) && (role(msgs[head]) == "system" || role(msgs[head]) == "developer") {
 		head++
 	}
 	pinned, rest := msgs[:head], msgs[head:]
-	note := map[string]any{"role": "system", "content": ""}
-
-	fixed := messageTokens(note)
+	fixed := noteTokens
 	for _, m := range pinned {
 		fixed += messageTokens(m)
 	}
@@ -122,7 +130,6 @@ func trimToFit(req map[string]any, budget int) (removed int, ok bool) {
 	for _, m := range rest {
 		restCost += messageTokens(m)
 	}
-
 	i := 0
 	for i < len(rest)-1 && fixed+restCost > budget {
 		restCost -= messageTokens(rest[i])
@@ -133,18 +140,31 @@ func trimToFit(req map[string]any, budget int) (removed int, ok bool) {
 		i++
 	}
 	if fixed+restCost > budget {
-		return 0, false
+		return trimPlan{}, false
 	}
-	if i == 0 {
+	return trimPlan{pinned: pinned, dropped: rest[:i], kept: rest[i:]}, true
+}
+
+func trimNote(n int) map[string]any {
+	return map[string]any{"role": "system",
+		"content": fmt.Sprintf("[agentgw] %d earlier messages were removed to fit the model's context window.", n)}
+}
+
+// trimToFit removes the oldest conversation messages until the request fits
+// budget, and adds a system note saying so. It returns the number of
+// messages removed, or ok=false (leaving req unchanged) if it cannot fit.
+func trimToFit(req map[string]any, budget int) (removed int, ok bool) {
+	if estimateTokens(req) <= budget {
 		return 0, true
 	}
-	note["content"] = fmt.Sprintf("[agentgw] %d earlier messages were removed to fit the model's context window.", i)
-	out := make([]any, 0, len(pinned)+1+len(rest)-i)
-	out = append(out, pinned...)
-	out = append(out, note)
-	out = append(out, rest[i:]...)
-	req["messages"] = out
-	return i, true
+	msgs, _ := req["messages"].([]any)
+	// Reserve room for the note at its largest possible size.
+	plan, ok := planTrim(req, budget, messageTokens(trimNote(len(msgs))))
+	if !ok || len(plan.dropped) == 0 {
+		return 0, ok
+	}
+	req["messages"] = plan.with(trimNote(len(plan.dropped)))
+	return len(plan.dropped), true
 }
 
 // contextError writes OpenAI's error shape for an oversized prompt, which

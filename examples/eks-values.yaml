@@ -1,0 +1,114 @@
+# Helm values for agentgw on Amazon EKS.
+#
+#   kubectl create namespace agentgw
+#   kubectl -n agentgw create secret generic agentgw-admin --from-literal=token="$(openssl rand -hex 32)"
+#   kubectl -n agentgw create secret generic agentgw-credentials \
+#     --from-literal=OPENAI_API_KEY=... \
+#     --from-literal=JIRA_MCP_AUTH="Bearer ..." --from-literal=CRM_MCP_AUTH="Bearer ..."
+#   helm install agentgw oci://ghcr.io/devopsarchaeologist/charts/agentgw -n agentgw -f eks-values.yaml
+
+image:
+  # Pin the release digest in production: sha256:...
+  digest: ""
+
+config:
+  # Agents sign in with projected Kubernetes service-account tokens, verified
+  # against the cluster's OIDC issuer (the same one IRSA uses). Find it with:
+  #   aws eks describe-cluster --name <cluster> --query cluster.identity.oidc.issuer --output text
+  auth:
+    mode: jwt
+    jwt:
+      issuers:
+        - issuer: https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B71EXAMPLE
+          audiences: [agentgw]
+
+  # End users' tokens from your identity provider (Okta, Entra ID, Cognito),
+  # forwarded by agents in X-Agent-User-Token. Each run is bound to one user.
+  user_auth:
+    required: true
+    claim: email
+    issuers:
+      - issuer: https://login.example.com/oauth2/default
+        audiences: ["api://agents"]
+
+  ledger:
+    path: stdout # shipped by Fluent Bit or the CloudWatch agent
+
+  defaults:
+    max_steps: 60
+    max_tool_calls: 40
+    max_tokens: 2000000
+    max_cost_usd: 5.00
+    max_duration: 30m
+    max_delegation_depth: 3
+
+  agents:
+    - id: support-agent
+      jwt_subject: system:serviceaccount:agents:support-agent
+      allowed_models: [gpt-oss-120b, cloud-fallback]
+      a2a_peers: [billing-agent]
+      tools:
+        allow: ["jira/*", "crm/get_*", "crm/send_*"]
+        require_approval: ["crm/send_*"]
+        deny: ["crm/drop_*"]
+      limits:
+        max_cost_usd: 2.00
+    - id: billing-agent
+      jwt_subject: system:serviceaccount:agents:billing-agent
+      allowed_models: [gpt-oss-120b]
+      tools:
+        allow: ["crm/get_*"]
+
+  models:
+    # vLLM on GPU nodes behind a headless Service. Each run sticks to one
+    # pod so its prompt prefix stays warm in that pod's KV cache.
+    - name: gpt-oss-120b
+      upstream_model: openai/gpt-oss-120b
+      discovery:
+        dns: vllm-gpt-oss-headless.inference.svc.cluster.local
+        port: 8000
+        path: /v1
+      affinity: run
+      context_window: 131072
+      context_overflow: trim
+      fallback: cloud-fallback
+      price_input_per_m: 0.10
+      price_output_per_m: 0.40
+    - name: cloud-fallback
+      upstream_model: gpt-5-mini
+      backends: ["https://api.openai.com/v1"]
+      api_key_env: OPENAI_API_KEY
+      external: true
+      affinity: none
+      context_window: 400000
+      price_input_per_m: 0.25
+      price_output_per_m: 2.00
+
+  mcp_servers:
+    - name: jira
+      url: http://mcp-jira.tools.svc.cluster.local:8080/mcp
+      auth_header_env: JIRA_MCP_AUTH
+    - name: crm
+      url: http://mcp-crm.tools.svc.cluster.local:8080/mcp
+      auth_header_env: CRM_MCP_AUTH
+      side_effect_tools: ["send_*", "create_*"]
+
+  a2a_peers:
+    - name: billing-agent
+      url: http://billing-agent.agents.svc.cluster.local:8080
+
+envFrom:
+  - secretRef:
+      name: agentgw-credentials
+
+admin:
+  existingSecret: agentgw-admin
+
+metrics:
+  serviceMonitor:
+    enabled: true
+
+networkPolicy:
+  enabled: true
+  allowedNamespaces: [agents]
+  metricsNamespaces: [monitoring]

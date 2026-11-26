@@ -39,7 +39,8 @@ disclosure and publish a GitHub Security Advisory with a CVE when one applies.
 
 ## Scope
 
-In scope: authentication bypass, run or budget isolation failures (for
+In scope: authentication bypass (including JWT verification flaws),
+cross-user access to a run, run or budget isolation failures (for
 example, one agent using another agent's run), policy bypass, credential
 leakage to upstreams or logs, request smuggling, and SSRF through the proxy.
 

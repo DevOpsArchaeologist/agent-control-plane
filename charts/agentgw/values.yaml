@@ -1,0 +1,111 @@
+# Default values for agentgw. See README.md in this directory.
+
+image:
+  repository: ghcr.io/devopsarchaeologist/agentgw
+  # Defaults to the chart's appVersion.
+  tag: ""
+  # Pin by digest in production, e.g. "sha256:...". Takes precedence over tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Run state is held in memory, so one replica is supported until shared run
+# state ships. See the "Known limits" section of the project README.
+replicaCount: 1
+
+serviceAccount:
+  create: true
+  name: ""
+  # For example eks.amazonaws.com/role-arn when agentgw itself calls AWS.
+  annotations: {}
+
+# Gateway configuration, rendered to /etc/agentgw/agentgw.yaml. The chart
+# manages listen, admin_listen, admin_token_env and metrics_listen.
+# Never put secrets here: name environment variables (api_key_env,
+# auth_header_env) and supply them from Kubernetes Secrets with env/envFrom.
+config:
+  auth:
+    # Agents sign in with projected service-account tokens. Add your EKS
+    # cluster's OIDC issuer, e.g.
+    #   issuers:
+    #     - issuer: https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE
+    #       audiences: [agentgw]
+    mode: jwt
+    jwt:
+      issuers: []
+  ledger:
+    path: stdout
+  defaults:
+    max_steps: 60
+    max_tool_calls: 40
+    max_cost_usd: 5
+    max_duration: 30m
+    max_delegation_depth: 3
+  agents: []
+  models: []
+  mcp_servers: []
+  a2a_peers: []
+
+# Extra environment variables, e.g. secretKeyRef entries for model keys.
+env: []
+# For example: [{secretRef: {name: agentgw-credentials}}]
+envFrom: []
+
+admin:
+  # Name of an existing Secret holding the admin API token. Without it the
+  # admin API listens on localhost only; use kubectl port-forward to reach it.
+  existingSecret: ""
+  secretKey: token
+  port: 9090
+
+metrics:
+  # Unauthenticated, read-only /metrics listener for Prometheus.
+  enabled: true
+  port: 9091
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+networkPolicy:
+  enabled: false
+  # Namespaces whose pods may call the gateway.
+  allowedNamespaces: []
+  # Namespaces allowed to scrape metrics.
+  metricsNamespaces: []
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+terminationGracePeriodSeconds: 30

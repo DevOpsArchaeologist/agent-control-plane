@@ -1,9 +1,13 @@
 package config
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestDefaultsAndMerge(t *testing.T) {
@@ -54,5 +58,209 @@ func TestExampleConfigIsValid(t *testing.T) {
 	}
 	if len(c.Agents) == 0 || len(c.Models) == 0 {
 		t.Fatal("example config should define agents and models")
+	}
+}
+
+const jwtBase = `
+auth:
+  mode: jwt
+  jwt:
+    issuers:
+      - issuer: https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE
+        audiences: [agentgw]
+agents:
+  - id: support
+    jwt_subject: system:serviceaccount:agents:support
+`
+
+func TestJWTConfigDefaults(t *testing.T) {
+	c, err := Parse([]byte(jwtBase + `
+user_auth:
+  issuers:
+    - issuer: https://login.example.com
+      audiences: [api://agents]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Auth.JWT.Claim != "sub" || c.UserAuth.Claim != "sub" || c.UserAuth.Header != "X-Agent-User-Token" {
+		t.Fatalf("defaults: claim=%q userClaim=%q header=%q", c.Auth.JWT.Claim, c.UserAuth.Claim, c.UserAuth.Header)
+	}
+	if _, ok := c.AgentBySubject("system:serviceaccount:agents:support"); !ok {
+		t.Fatal("agent lookup by jwt_subject failed")
+	}
+}
+
+func TestJWTConfigValidation(t *testing.T) {
+	cases := map[string]string{
+		"auth.jwt.issuers is required": `{auth: {mode: jwt}, agents: [{id: a, jwt_subject: s}]}`,
+		"must use https": `{auth: {mode: jwt, jwt: {issuers: [{issuer: "http://idp.example", audiences: [x]}]}},
+			agents: [{id: a, jwt_subject: s}]}`,
+		"audiences": `{auth: {mode: jwt, jwt: {issuers: [{issuer: "https://idp.example"}]}},
+			agents: [{id: a, jwt_subject: s}]}`,
+		"algorithm HS256 is not allowed": `{auth: {mode: jwt, jwt: {issuers: [{issuer: "https://idp.example", audiences: [x], algorithms: [HS256]}]}},
+			agents: [{id: a, jwt_subject: s}]}`,
+		"jwt_subject is required": `{auth: {mode: jwt, jwt: {issuers: [{issuer: "https://idp.example", audiences: [x]}]}},
+			agents: [{id: a}]}`,
+		"duplicate jwt_subject": `{auth: {mode: jwt, jwt: {issuers: [{issuer: "https://idp.example", audiences: [x]}]}},
+			agents: [{id: a, jwt_subject: s}, {id: b, jwt_subject: s}]}`,
+		"user_auth.required needs at least one issuer": `{auth: {mode: header}, user_auth: {required: true}}`,
+		"user_auth.issuers[0]: issuer must use https":  `{auth: {mode: header}, user_auth: {issuers: [{issuer: "http://login.example", audiences: [x]}]}}`,
+		"auth.mode must be":                            `{auth: {mode: magic}}`,
+	}
+	for want, y := range cases {
+		if _, err := Parse([]byte(y)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+}
+
+func TestJWTLoopbackIssuerAllowedOverHTTP(t *testing.T) {
+	y := `{auth: {mode: jwt, jwt: {issuers: [{issuer: "http://127.0.0.1:5556", audiences: [x]}]}}, agents: [{id: a, jwt_subject: s}]}`
+	if _, err := Parse([]byte(y)); err != nil {
+		t.Fatalf("loopback issuer should be allowed for local testing: %v", err)
+	}
+}
+
+// The gateway configuration inside the EKS Helm values example must be valid.
+func TestEKSExampleValuesAreValid(t *testing.T) {
+	b, err := os.ReadFile("../../examples/eks-values.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values struct {
+		Config map[string]any `yaml:"config"`
+	}
+	if err := yaml.Unmarshal(b, &values); err != nil {
+		t.Fatal(err)
+	}
+	cfgYAML, _ := yaml.Marshal(values.Config)
+	c, err := Parse(cfgYAML)
+	if err != nil {
+		t.Fatalf("config in eks-values.yaml: %v", err)
+	}
+	if c.Auth.Mode != "jwt" || !c.UserAuth.Required {
+		t.Fatalf("EKS example should use service-account tokens and require user tokens: %+v", c.Auth)
+	}
+}
+
+func TestServicesConfig(t *testing.T) {
+	c, err := Parse([]byte(`
+auth: {mode: header}
+agents: [{id: a, allowed_services: [ocr]}]
+services:
+  - name: ocr
+    backends: ["http://nemotron-ocr:8000/"]
+    paths: [/v1/ocr, /v1/infer]
+    price_per_call: 0.0005
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, ok := c.Service("ocr")
+	if !ok || s.Affinity != "none" || s.Timeout.Duration != 2*time.Minute || s.PricePerCall != 0.0005 {
+		t.Fatalf("service defaults: %+v %v", s, ok)
+	}
+	if a, _ := c.Agent("a"); len(a.AllowedServices) != 1 {
+		t.Fatalf("allowed_services not parsed: %+v", a)
+	}
+}
+
+func TestServicesValidation(t *testing.T) {
+	cases := map[string]string{
+		"needs backends or discovery": `{auth: {mode: header}, services: [{name: ocr, paths: [/v1/ocr]}]}`,
+		"paths must list":             `{auth: {mode: header}, services: [{name: ocr, backends: [x]}]}`,
+		"must start with /":           `{auth: {mode: header}, services: [{name: ocr, backends: [x], paths: [v1/ocr]}]}`,
+		"duplicate service":           `{auth: {mode: header}, services: [{name: s, backends: [x], paths: [/a]}, {name: s, backends: [x], paths: [/a]}]}`,
+		"price_per_call":              `{auth: {mode: header}, services: [{name: s, backends: [x], paths: [/a], price_per_call: -1}]}`,
+		"service with empty name":     `{auth: {mode: header}, services: [{backends: [x], paths: [/a]}]}`,
+	}
+	for want, y := range cases {
+		if _, err := Parse([]byte(y)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+}
+
+func TestToolPinningConfig(t *testing.T) {
+	c, err := Parse([]byte(`{auth: {mode: header}, mcp_servers: [
+		{name: a, url: "http://a"},
+		{name: b, url: "http://b", tool_pinning: {mode: strict, pins: {send_email: "sha256:` + strings.Repeat("ab", 32) + `"}}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.MCPServers[0].ToolPinning.Mode; got != "trust_on_first_use" {
+		t.Fatalf("default tool_pinning.mode = %q, want trust_on_first_use", got)
+	}
+	if got := c.MCPServers[1].ToolPinning.Pins["send_email"]; !strings.HasPrefix(got, "sha256:") {
+		t.Fatalf("pins not parsed: %q", got)
+	}
+}
+
+func TestToolPinningValidation(t *testing.T) {
+	cases := map[string]string{
+		"tool_pinning.mode": `{auth: {mode: header}, mcp_servers: [{name: a, url: "http://a", tool_pinning: {mode: sometimes}}]}`,
+		"strict needs pins": `{auth: {mode: header}, mcp_servers: [{name: a, url: "http://a", tool_pinning: {mode: strict}}]}`,
+		"sha256:<64 hex>":   `{auth: {mode: header}, mcp_servers: [{name: a, url: "http://a", tool_pinning: {mode: strict, pins: {t: "md5:abc"}}}]}`,
+		"pins are ignored":  `{auth: {mode: header}, mcp_servers: [{name: a, url: "http://a", tool_pinning: {mode: "off", pins: {t: "sha256:` + strings.Repeat("ab", 32) + `"}}}]}`,
+	}
+	for want, y := range cases {
+		if _, err := Parse([]byte(y)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+}
+
+func TestSummarizeConfig(t *testing.T) {
+	ok := `{auth: {mode: header}, models: [
+		{name: main, backends: [x], context_overflow: summarize, summarizer: small},
+		{name: small, backends: [y]}]}`
+	if _, err := Parse([]byte(ok)); err != nil {
+		t.Fatalf("valid summarize config rejected: %v", err)
+	}
+	cases := map[string]string{
+		"summarizer is required": `{auth: {mode: header}, models: [{name: main, backends: [x], context_overflow: summarize}]}`,
+		"summarizer \"nope\" is not a configured model": `{auth: {mode: header}, models: [
+			{name: main, backends: [x], context_overflow: summarize, summarizer: nope}]}`,
+		"summarizer cannot be the model itself": `{auth: {mode: header}, models: [
+			{name: main, backends: [x], context_overflow: summarize, summarizer: main}]}`,
+	}
+	for want, y := range cases {
+		if _, err := Parse([]byte(y)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+}
+
+func TestAudienceClaimValidation(t *testing.T) {
+	base := `{auth: {mode: jwt, jwt: {issuers: [{issuer: "https://cognito-idp.ca-central-1.amazonaws.com/pool", audiences: [client-1], audience_claim: %s}]}},
+		agents: [{id: a, jwt_subject: client-1}]}`
+	if _, err := Parse([]byte(fmt.Sprintf(base, "client_id"))); err != nil {
+		t.Fatalf("client_id audience claim rejected: %v", err)
+	}
+	if _, err := Parse([]byte(fmt.Sprintf(base, "azp"))); err == nil || !strings.Contains(err.Error(), "audience_claim must be aud or client_id") {
+		t.Fatalf("unsupported audience claim: got %v", err)
+	}
+}
+
+// The gateway configuration inside the NVIDIA NIM example must be valid.
+func TestNIMExampleValuesAreValid(t *testing.T) {
+	b, err := os.ReadFile("../../examples/nvidia-nim-values.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values struct {
+		Config map[string]any `yaml:"config"`
+	}
+	if err := yaml.Unmarshal(b, &values); err != nil {
+		t.Fatal(err)
+	}
+	cfgYAML, _ := yaml.Marshal(values.Config)
+	c, err := Parse(cfgYAML)
+	if err != nil {
+		t.Fatalf("config in nvidia-nim-values.yaml: %v", err)
+	}
+	if len(c.Services) != 5 || c.Auth.JWT.Issuers[1].AudienceClaim != "client_id" {
+		t.Fatalf("example should define 5 NIM services and a Cognito issuer: %d services", len(c.Services))
 	}
 }

@@ -1,0 +1,158 @@
+# Helm values: agentgw as the single gateway for an agent platform on EKS
+# that uses NVIDIA NIM for models and document AI, KDB-X for data, and
+# Tavily for web search. People sign in with Microsoft Entra ID; agents
+# sign in with Kubernetes service-account tokens or Amazon Cognito.
+#
+# Model names, NIM paths and MCP tool names follow NVIDIA's and KX's public
+# documentation as of November 2026. Confirm them for your versions:
+#   chat NIMs:      curl http://<nim>:8000/v1/models
+#   ingestion NIMs: each NIM's OpenAPI spec (OCR moved from /v1/infer to
+#                   /v1/ocr; Nemotron Parse 2.4+ uses multipart POST /v1/parse)
+
+config:
+  auth:
+    mode: jwt
+    jwt:
+      claim: sub
+      issuers:
+        # Recommended: projected service-account tokens (no client secrets).
+        - issuer: https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B71EXAMPLE
+          audiences: [agentgw]
+        # Also accepted during migration: Amazon Cognito machine-to-machine
+        # tokens. They carry no "aud", so agentgw checks client_id and the
+        # scope instead. With client credentials, "sub" is the app client ID.
+        - issuer: https://cognito-idp.us-east-1.amazonaws.com/us-east-1_EXAMPLE
+          audience_claim: client_id
+          audiences: [7exampleorchestratorclient]
+          required_scopes: [agents/invoke]
+
+  # People: Microsoft Entra ID access tokens forwarded by the entry agent.
+  # "oid" is the user's stable object ID.
+  user_auth:
+    required: true
+    claim: oid
+    issuers:
+      - issuer: https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0
+        audiences: ["api://agent-platform"]
+
+  ledger:
+    path: stdout
+
+  defaults:
+    max_steps: 80
+    max_tool_calls: 40
+    max_tokens: 4000000
+    max_cost_usd: 10.00
+    max_duration: 30m
+    max_delegation_depth: 3
+
+  agents:
+    - id: orchestrator
+      # Migration example: still signing in with its Cognito client.
+      jwt_subject: 7exampleorchestratorclient
+      allowed_models: [nemotron-super-vl, nemotron-lightning]
+      a2a_peers: [query-refiner, doc-parser, text2sql, summarizer, react-agent]
+    - id: query-refiner
+      jwt_subject: system:serviceaccount:agents:query-refiner
+      allowed_models: [nemotron-lightning]
+    - id: doc-parser
+      jwt_subject: system:serviceaccount:agents:doc-parser
+      allowed_models: [nemotron-super-vl]
+      allowed_services: [parse, ocr, object-detection, embed]
+    - id: text2sql
+      jwt_subject: system:serviceaccount:agents:text2sql
+      allowed_models: [nemotron-super-vl]
+      tools:
+        allow: ["kdbx/kdbx_run_sql_query"]
+    - id: summarizer
+      jwt_subject: system:serviceaccount:agents:summarizer
+      allowed_models: [nemotron-lightning]
+    - id: react-agent
+      jwt_subject: system:serviceaccount:agents:react-agent
+      allowed_models: [nemotron-super-vl]
+      allowed_services: [embed, rerank]
+      tools:
+        allow: ["tavily/*", "kdbx/kdbx_similarity_search", "kdbx/kdbx_hybrid_search"]
+
+  models:
+    # Nemotron 3.5 Super VL (120B total, 12B active, multimodal) as a NIM.
+    # When a run's prompt outgrows it, the oldest turns are summarized by
+    # Nemotron 3.5 Lightning instead of being dropped.
+    - name: nemotron-super-vl
+      upstream_model: nvidia/nemotron-3.5-super-vl-120b-a12b
+      discovery:
+        dns: nim-nemotron-super-vl-headless.inference.svc.cluster.local
+        port: 8000
+        path: /v1
+      affinity: run
+      context_overflow: summarize
+      summarizer: nemotron-lightning
+      fallback: nemotron-lightning
+      timeout: 10m
+      price_input_per_m: 0.20 # internal chargeback rates, examples only
+      price_output_per_m: 0.80
+    # Nemotron 3.5 Lightning (30B total, 3B active): summaries and light tasks.
+    - name: nemotron-lightning
+      upstream_model: nvidia/nemotron-3.5-lightning
+      discovery:
+        dns: nim-nemotron-lightning-headless.inference.svc.cluster.local
+        port: 8000
+        path: /v1
+      affinity: run
+      price_input_per_m: 0.05
+      price_output_per_m: 0.20
+
+  # Non-chat NIMs. Agents call POST /services/<name>/<path>; the body is
+  # forwarded unchanged and the call counts toward the run's budget.
+  services:
+    - name: parse # Nemotron Parse: page image in, Markdown out (multipart)
+      discovery: {dns: nim-nemotron-parse-headless.ingest.svc.cluster.local, port: 8000}
+      paths: [/v1/parse]
+      timeout: 5m
+      price_per_call: 0.0004
+    - name: ocr # Nemotron OCR
+      discovery: {dns: nim-nemotron-ocr-headless.ingest.svc.cluster.local, port: 8000}
+      paths: [/v1/ocr, /v1/infer]
+      price_per_call: 0.0002
+    - name: object-detection # page elements, table structure, graphic elements
+      discovery: {dns: nim-object-detection-headless.ingest.svc.cluster.local, port: 8000}
+      paths: [/v1/page-elements, /v1/table-structure, /v1/graphic-elements]
+      price_per_call: 0.0001
+    - name: embed # NeMo Retriever embedding (OpenAI-compatible)
+      discovery: {dns: nim-embed-headless.ingest.svc.cluster.local, port: 8000}
+      paths: [/v1/embeddings]
+    - name: rerank # NeMo Retriever reranking
+      discovery: {dns: nim-rerank-headless.ingest.svc.cluster.local, port: 8000}
+      paths: [/v1/ranking]
+
+  mcp_servers:
+    # KDB-X MCP server (KX): SQL and vector search over KDB-X. It listens on
+    # 127.0.0.1:8000 by default; configure it to listen on the pod IP.
+    - name: kdbx
+      url: http://kdbx-mcp.data.svc.cluster.local:8000/mcp
+      # Pin the reviewed tool definitions so a changed description cannot
+      # steer Text2SQL. Get the hashes from GET /mcp/kdbx/tools in DEV.
+      tool_pinning:
+        mode: trust_on_first_use
+    # Tavily web search through an MCP adapter that holds the Tavily key.
+    - name: tavily
+      url: http://tavily-mcp.tools.svc.cluster.local:8000/mcp
+
+  a2a_peers:
+    - {name: query-refiner, url: "http://query-refiner.agents.svc.cluster.local:8080"}
+    - {name: doc-parser, url: "http://doc-parser.agents.svc.cluster.local:8080"}
+    - {name: text2sql, url: "http://text2sql.agents.svc.cluster.local:8080"}
+    - {name: summarizer, url: "http://summarizer.agents.svc.cluster.local:8080"}
+    - {name: react-agent, url: "http://react-agent.agents.svc.cluster.local:8080"}
+
+admin:
+  existingSecret: agentgw-admin
+
+metrics:
+  serviceMonitor:
+    enabled: true
+
+networkPolicy:
+  enabled: true
+  allowedNamespaces: [agents]
+  metricsNamespaces: [monitoring]

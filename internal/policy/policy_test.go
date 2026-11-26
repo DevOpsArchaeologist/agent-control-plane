@@ -40,3 +40,13 @@ func TestModelAndPeer(t *testing.T) {
 		t.Error("glob matching broken")
 	}
 }
+
+func TestServicesAreDefaultDeny(t *testing.T) {
+	if Service(&config.Agent{}, "ocr") {
+		t.Error("an agent with no allowed_services must not reach any service")
+	}
+	a := &config.Agent{AllowedServices: []string{"ocr", "embed*"}}
+	if !Service(a, "ocr") || !Service(a, "embed-v2") || Service(a, "parse") {
+		t.Error("allowed_services glob matching broken")
+	}
+}

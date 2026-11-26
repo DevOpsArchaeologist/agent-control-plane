@@ -67,3 +67,27 @@ models:
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestServicesAreRoutedSeparatelyFromChatModels(t *testing.T) {
+	r := newRouter(t, `
+auth: {mode: header}
+models: [{name: m, backends: ["http://a/v1"]}]
+services:
+  - {name: ocr, backends: ["http://ocr-1:8000/", "http://ocr-2:8000"], paths: [/v1/ocr]}
+`)
+	if _, ok := r.Model("ocr"); ok {
+		t.Fatal("a service must not be usable as a chat model")
+	}
+	got := r.ServiceCandidates("ocr", "run-1")
+	want := map[string]bool{"http://ocr-1:8000": true, "http://ocr-2:8000": true}
+	if len(got) != 2 || !want[got[0]] || !want[got[1]] {
+		t.Fatalf("service candidates: %v", got)
+	}
+	r.MarkServiceDown("ocr", got[0])
+	if again := r.ServiceCandidates("ocr", "run-1"); again[len(again)-1] != got[0] {
+		t.Fatalf("down service backend should be last: %v", again)
+	}
+	if len(r.ServiceCandidates("m", "run-1")) != 0 {
+		t.Fatal("a chat model must not be usable as a service")
+	}
+}

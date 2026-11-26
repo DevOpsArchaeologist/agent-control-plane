@@ -1,5 +1,6 @@
-// Package policy decides what an agent may call. Tools and A2A peers are
-// default-deny; models are default-allow (spend is bounded by the governor).
+// Package policy decides what an agent may call. Tools, services and A2A
+// peers are default-deny; models are default-allow (spend is bounded by the
+// governor).
 package policy
 
 import (
@@ -62,6 +63,12 @@ func Tool(a *config.Agent, target string) Decision {
 // allow-list permits every configured model.
 func Model(a *config.Agent, model string) bool {
 	return len(a.AllowedModels) == 0 || Match(a.AllowedModels, model)
+}
+
+// Service reports whether the agent may call an inference service. Services
+// run on GPUs and cost money, so they are default-deny, like tools and peers.
+func Service(a *config.Agent, name string) bool {
+	return Match(a.AllowedServices, name)
 }
 
 // Peer reports whether the agent may delegate to an A2A peer.

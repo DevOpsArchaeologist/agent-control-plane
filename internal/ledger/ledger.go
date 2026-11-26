@@ -15,9 +15,12 @@ import (
 const (
 	LLMCall          = "llm.call"
 	ContextTrimmed   = "llm.context_trimmed"
+	ContextSummary   = "llm.context_summarized"
 	ContextOverflow  = "llm.context_overflow"
 	ToolCall         = "tool.call"
+	ServiceCall      = "service.call"
 	ToolDedup        = "tool.dedup"
+	ToolPinMismatch  = "tool.pin_mismatch"
 	A2ACall          = "a2a.call"
 	PolicyDeny       = "policy.deny"
 	ApprovalRequired = "approval.required"

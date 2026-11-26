@@ -79,3 +79,35 @@ jobs:
           images=()
           for tag in "${tags[@]}"; do images+=("${tag}@${DIGEST}"); done
           cosign sign --yes "${images[@]}"
+
+  chart:
+    name: Signed Helm chart
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
+      id-token: write # keyless cosign signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.1.4
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - name: Package, push and sign the chart
+        env:
+          TAG: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+          ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${TAG#v}"
+          owner="$(echo "${OWNER}" | tr '[:upper:]' '[:lower:]')"
+          helm package charts/agentgw --version "${version}" --app-version "${version}"
+          echo "${GH_TOKEN}" | helm registry login ghcr.io --username "${ACTOR}" --password-stdin
+          helm push "agentgw-${version}.tgz" "oci://ghcr.io/${owner}/charts" 2>&1 | tee push.log
+          digest="$(grep -o 'sha256:[a-f0-9]*' push.log | head -1)"
+          echo "${GH_TOKEN}" | cosign login ghcr.io --username "${ACTOR}" --password-stdin
+          cosign sign --yes "ghcr.io/${owner}/charts/agentgw@${digest}"

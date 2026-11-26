@@ -1,0 +1,42 @@
+suite: service
+templates:
+  - service.yaml
+values:
+  - ./values/base.yaml
+tests:
+  - it: exposes the gateway and metrics ports
+    asserts:
+      - isKind:
+          of: Service
+      - contains:
+          path: spec.ports
+          content:
+            name: http
+            port: 8080
+            targetPort: http
+            protocol: TCP
+      - contains:
+          path: spec.ports
+          content:
+            name: metrics
+            port: 9091
+            targetPort: metrics
+            protocol: TCP
+      - notContains:
+          path: spec.ports
+          content:
+            name: admin
+            port: 9090
+            targetPort: admin
+            protocol: TCP
+  - it: exposes the admin port only with a token secret
+    set:
+      admin.existingSecret: agentgw-admin
+    asserts:
+      - contains:
+          path: spec.ports
+          content:
+            name: admin
+            port: 9090
+            targetPort: admin
+            protocol: TCP

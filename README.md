@@ -1,117 +1,138 @@
-# agentgw: agent control plane gateway
+# agentgw
 
 [![CI](https://github.com/DevOpsArchaeologist/agent-control-plane/actions/workflows/ci.yml/badge.svg)](https://github.com/DevOpsArchaeologist/agent-control-plane/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-yellow.svg)](https://www.conventionalcommits.org/en/v1.0.0/)
 
-`agentgw` sits between AI agents and the models, MCP tools and peer agents
-they call. Other gateways work on single requests. `agentgw` works on the
-**agent run**: one task that can make dozens of LLM calls, tool calls and
-delegations to other agents. Each run gets its own budget, loop detection,
-policy checks and audit trail, and agents need no code changes beyond a
-base URL and one header.
+agentgw is a gateway for AI agents. It sits between your agents and the
+models, MCP tools and other agents they call, and enforces limits on each
+task rather than on each request.
 
-## Why
+A task (a "run") is everything an agent does to answer one request: the
+model calls, the tool calls, and the other agents it hands work to. agentgw
+tracks the run across all of them, so you can say "this task may spend $2
+and make 40 tool calls" and have it hold no matter how many agents are
+involved.
 
-Existing LLM and MCP gateways meter requests and tokens per minute. None of
-them enforces "this run may spend at most $2 or 40 steps", none of them
-stops an agent that keeps calling the same tool with the same arguments, and
-none of them tracks one run across LLM, tool and agent-to-agent hops.
-`agentgw` adds those controls in the request path.
-
-## What it does today (MVP)
-
-| Capability | How |
-|---|---|
-| Run context | `X-Agent-Run-ID` ties every hop to one run. It is created if absent and returned on every response. The trace ID is derived from the run ID. |
-| Run budgets | Limits on steps, tool calls, tokens, cost (USD), wall time and delegation depth, set per agent with defaults. Spend is checked after each call; the next call fails with 429 or a JSON-RPC error. |
-| Loop detection | Halts or warns when the same call repeats, when calls cycle (A,B,A,B,A,B), or after N failed calls in a row. LLM calls and tool calls are tracked separately. |
-| Tool policy | Glob allow, deny and require-approval rules on `server/tool`. Tools are default-deny, and `tools/list` hides denied tools. |
-| Human approval | A gated tool call returns an `approval_id`. An operator approves it with `POST /runs/{id}/approvals/{aid}` and the agent retries the identical call. Each approval works once. |
-| Idempotent tool calls | Tools listed in `side_effect_tools` are cached per run by tool and arguments. A retry gets the stored result, so an email is not sent twice. |
-| A2A delegation | The peer joins the caller's run one level deeper and shares its budget. Agents not delegated into a run cannot use its ID. |
-| Model routing | Requests to self-hosted models stick to one pod per run (rendezvous hashing) to keep KV-cache prefix hits. Pods are found through a headless Service DNS name. Failing backends are skipped for 30 seconds, then the fallback model is tried. |
-| Context-window handling | When a run's prompt outgrows a model, the gateway tries a fallback model with a larger window, or (opt-in `context_overflow: trim`) drops the oldest turns while keeping the system prompt, the latest message and tool-call pairs intact. If nothing fits, the agent gets OpenAI's `context_length_exceeded` error so its framework can compact the history. Overflows never halt the run. |
-| PII redaction | Emails, SSNs and Luhn-valid card numbers are masked before prompts reach models marked `external`. |
-| Ledger | Append-only JSON Lines (stdout or file) recording every call, denial, halt and approval, with tokens, cost and latency. |
-| Admin API | `GET /runs`, `GET /runs/{id}` (state and recent events), `POST /runs/{id}/halt`, approvals, and Prometheus `/metrics`. |
-
-## Quick start
-
-```bash
-make check                       # lint, race tests, vulnerability scan
-make build
-export SUPPORT_AGENT_KEY=... BILLING_AGENT_KEY=... AGENTGW_ADMIN_TOKEN=...
-./bin/agentgw -config examples/agentgw.yaml
+```yaml
+agents:
+  - id: support-agent
+    allowed_models: [nemotron-super]
+    a2a_peers: [billing-agent]
+    tools:
+      allow: ["jira/*", "crm/get_*", "crm/send_*"]
+      require_approval: ["crm/send_*"]
+    limits:
+      max_cost_usd: 2.00
+      max_tool_calls: 40
 ```
 
-Point an agent at the gateway:
+If the agent gets stuck alternating between the same two tool calls, the
+third repeat of the cycle stops the run. Every later model call in that
+run, from any agent, gets this (MCP calls get the same reason as a
+JSON-RPC error):
+
+```
+HTTP/1.1 429 Too Many Requests
+
+{"error": {"type": "run_halted", "message": "run run_42 halted: loop detected: cycle of 2 calls repeated 3 times"}}
+```
+
+The ledger records who started the run, which agents took part, every call
+they made and what it cost.
+
+## Using it
+
+Agents keep their code. They change the base URL and send a run ID:
 
 ```python
-from openai import OpenAI
-client = OpenAI(base_url="http://agentgw:8080/v1", api_key=SUPPORT_AGENT_KEY,
+client = OpenAI(base_url="http://agentgw:8080/v1", api_key=AGENT_TOKEN,
                 default_headers={"X-Agent-Run-ID": run_id})
 ```
 
-- MCP clients connect to `http://agentgw:8080/mcp/<server>`.
-- A2A calls go to `http://agentgw:8080/a2a/<peer>/...`.
-- Agents must send the same `X-Agent-Run-ID` on every call in a run. Without it, each request becomes its own run and run budgets do not apply.
+| Traffic | Endpoint |
+|---|---|
+| Chat models (OpenAI API) | `/v1/chat/completions` |
+| Other model APIs (OCR, parsing, embeddings, reranking) | `/services/<name>/<path>` |
+| MCP tools | `/mcp/<server>` |
+| Other agents (A2A) | `/a2a/<peer>/...` |
 
-## Admin
+On Kubernetes:
 
 ```bash
-curl -H "Authorization: Bearer $AGENTGW_ADMIN_TOKEN" localhost:9090/runs
-curl -X POST -H "Authorization: Bearer $AGENTGW_ADMIN_TOKEN" \
-     -d '{"reason":"runaway"}' localhost:9090/runs/<run>/halt
+helm install agentgw oci://ghcr.io/devopsarchaeologist/charts/agentgw \
+  -n agentgw --create-namespace -f examples/eks-values.yaml
 ```
 
-The admin listener refuses to start on a non-loopback address unless
-`admin_token_env` points to a non-empty variable.
+Locally:
 
-## Layout
-
-```
-cmd/agentgw          binary, server lifecycle, idle-run sweeper
-internal/config      YAML config, defaults, validation
-internal/runctx      agent authentication, run/trace context propagation
-internal/governor    budgets, loop detection, membership, approvals, dedup cache
-internal/policy      model, tool and peer rules
-internal/router      backend selection, run affinity, DNS discovery
-internal/guardrails  PII redaction
-internal/ledger      append-only event log and counters
-internal/gateway     OpenAI, MCP (Streamable HTTP) and A2A proxies
-internal/admin       operator API and metrics
+```bash
+make build
+./bin/agentgw -config examples/agentgw.yaml
 ```
 
-## Known limits
+## What it enforces
 
-- **Single replica.** Run state is in memory. Multiple replicas each enforce their own budgets unless the load balancer routes by `X-Agent-Run-ID`. A restart resets live budgets, though the ledger keeps the record.
-- **Budgets can overshoot by one call**, because cost is known only after the model responds.
-- **Identity is gateway-level.** Agents use API keys, or a trusted header behind an authenticating mesh. End-user delegation (OAuth token exchange, RFC 8693) is not built yet.
-- **MCP:** Streamable HTTP only, no JSON-RPC batches. Responses to governed tool calls are buffered (32 MB cap). A2A depth tracking requires the peer's `a2a_peers` name to equal its agent ID.
-- **PII redaction is pattern-based**, not a DLP product.
+- Budgets per run: steps, tool calls, tokens, dollars, wall time and
+  delegation depth. Agents a run delegates to share its budget.
+- Loop detection: the same call repeated, two agents cycling (A, B, A, B),
+  or a streak of failed calls. Configurable to halt or warn.
+- Default-deny access to models, tools, services and peer agents, per
+  agent, with glob rules. Denied MCP tools are hidden from `tools/list`.
+- Tool pinning: agentgw fingerprints every MCP tool definition it relays.
+  If a server later changes a tool's description or schema, the tool is
+  hidden and its calls are refused until an operator approves the change.
+  This stops a poisoned description from reaching the model; it does not
+  detect a server that changes behavior behind the same description.
+- Human approval for chosen tools. The approval is single-use.
+- No double side effects: a retried call to a tool listed in
+  `side_effect_tools` gets the stored result instead of running again.
+- Identity: agents present Kubernetes service-account tokens, Cognito
+  tokens or API keys. The end user's token (Entra ID, Okta, any OIDC
+  provider) is verified too, and a run belongs to one user.
+- Long conversations: when a prompt outgrows the model, the oldest turns
+  are summarized by a smaller model, or a model with a larger window takes
+  over. The run keeps going.
+- Routing for self-hosted models: each run sticks to one vLLM or NIM pod
+  to reuse its KV cache, and failing pods are skipped.
 
-## Roadmap
+Operators can list runs, inspect one, halt one, approve calls and review
+changed tools through the admin API on a separate port. Prometheus metrics are on `/metrics`.
 
-1. Shared run state (Redis or Postgres) for multi-replica HA, and a durable ledger sink (Kafka, ClickHouse, S3)
-2. RFC 8693 user delegation and per-tool scopes; Cedar or OPA policies
-3. Kubernetes CRDs (`AgentPolicy`, `RunBudget`, `ModelRoute`) and a Helm chart
-4. KV-cache-aware routing with the Gateway API Inference Extension
-5. Replaying past traffic from the ledger against a candidate model
-6. OpenTelemetry GenAI spans
+## How it compares
 
-Design decisions are recorded in [`docs/adr/`](docs/adr/).
+API gateways and authorizers decide per request and do not see what a
+task has already spent. LLM gateways such as LiteLLM and Kong meter per
+key, user or month; LiteLLM can also cap a session's model spend.
+In-process libraries such as TokenOps cap a run inside one agent, which a
+buggy agent can bypass. agentgateway has strong MCP authorization and is
+the closest project, but it has no run context. agentgw's difference is
+one run enforced in the network path across model, tool and agent traffic.
+
+## Limits
+
+These matter before you run it in production:
+
+- One replica. Run state is in memory, so a restart resets live budgets
+  (the ledger survives). Shared state in Redis is the next major piece of
+  work.
+- A budget can be exceeded by one call, because a model's cost is known
+  only after it answers.
+- agentgw calls tools with its own credentials. Calling them as the end
+  user (token exchange) is not built yet.
+- PII redaction is pattern matching, not a DLP product.
+- MCP over Streamable HTTP only, and not yet tested against the stateless
+  MCP spec from July 2026.
+
+## Docs
+
+- [Architecture](docs/architecture/): where agentgw fits on EKS, with C4 diagrams
+- [Design decisions](docs/adr/)
+- [Helm chart](charts/agentgw/)
+- [NVIDIA NIM example](examples/nvidia-nim-values.yaml)
 
 ## Contributing
 
-Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the
-development workflow, Conventional Commits and DCO sign-off. All
-participants follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues privately as
+described in [SECURITY.md](SECURITY.md).
 
-## Security
-
-Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
-
-## License
-
-Licensed under the [Apache License, Version 2.0](LICENSE).
+Apache License 2.0.

@@ -28,8 +28,10 @@ type fakeLLM struct {
 	// maxContext, when set, makes the backend reject prompts larger than
 	// this many tokens (estimated as message JSON bytes / 4) the way vLLM does.
 	maxContext int
-	mu         sync.Mutex
-	bodies     []map[string]any
+	// reply is the assistant message content (default "ok").
+	reply  string
+	mu     sync.Mutex
+	bodies []map[string]any
 }
 
 func newFakeLLM(t *testing.T, status int) *fakeLLM {
@@ -59,7 +61,14 @@ func newFakeLLM(t *testing.T, status int) *fakeLLM {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"model":%q,"choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":1000,"completion_tokens":500}}`, body["model"])
+		reply := f.reply
+		if reply == "" {
+			reply = "ok"
+		}
+		out, _ := json.Marshal(map[string]any{"model": body["model"],
+			"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": reply}}},
+			"usage":   map[string]any{"prompt_tokens": 1000, "completion_tokens": 500}})
+		_, _ = w.Write(out)
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -76,10 +85,12 @@ type fakeMCP struct {
 	srv   *httptest.Server
 	calls atomic.Int32
 	auth  atomic.Value
+	tools atomic.Value // string: the tools/list result
 }
 
 func newFakeMCP(t *testing.T) *fakeMCP {
 	f := &fakeMCP{}
+	f.tools.Store(`{"tools":[{"name":"get_issue"},{"name":"send_email"},{"name":"drop_db"}]}`)
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.auth.Store(r.Header.Get("Authorization"))
 		var req rpcRequest
@@ -89,7 +100,7 @@ func newFakeMCP(t *testing.T) *fakeMCP {
 		var result string
 		switch req.Method {
 		case "tools/list":
-			result = `{"tools":[{"name":"get_issue"},{"name":"send_email"},{"name":"drop_db"}]}`
+			result = f.tools.Load().(string)
 		case "tools/call":
 			n := f.calls.Add(1)
 			result = fmt.Sprintf(`{"content":[{"type":"text","text":"done %d"}]}`, n)
@@ -123,8 +134,9 @@ func newHarness(t *testing.T, yaml string) *harness {
 	}
 	h := &harness{gov: governor.New(cfg), led: ledger.New(nil)}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h.gw = httptest.NewServer(New(cfg, auth, h.gov, h.led, router.New(cfg), log).Handler())
-	h.adm = httptest.NewServer(admin.New(h.gov, h.led, "").Handler())
+	gw := New(cfg, auth, h.gov, h.led, router.New(cfg), log)
+	h.gw = httptest.NewServer(gw.Handler())
+	h.adm = httptest.NewServer(admin.New(h.gov, h.led, "").WithToolPins(gw.ToolPins()).Handler())
 	t.Cleanup(h.gw.Close)
 	t.Cleanup(h.adm.Close)
 	return h
