@@ -26,6 +26,10 @@ Policy, **Google** Agent Gateway, **TokenOps** (in-process SDK).
 |---|---|---|
 | Quotas per agent or per user: requests, tokens, dollars per minute, hour, day or month | Yes | LiteLLM, Kong, Portkey, Azure APIM, Agent Router, agentgateway |
 | OpenAI-compatible model routing with fallback models | Yes | All |
+| Retries with exponential backoff, honoring `Retry-After` | Yes, inside one run step | Portkey, LiteLLM, Kong |
+| Weighted load balancing, canary and A/B routing between models | Yes; each run stays on one target | Portkey, LiteLLM, Cloudflare |
+| Guardrail checks (regex, phrases, external guardrail service), deny or log | Yes, on prompts, model output, MCP tool arguments and tool results | Portkey, Kong, LiteLLM, agentgateway, Azure, Cloudflare |
+| Exact-match response cache | Yes; cache hits still count toward loop detection | Portkey, LiteLLM, Kong, Azure |
 | MCP proxy with per-agent tool allow, deny and filtered `tools/list` | Yes | agentgateway, Kong, Portkey, LiteLLM, AWS, Google |
 | A2A proxy | Yes | agentgateway, Kong, LiteLLM, Agent Router, Azure APIM |
 | Agent and user identity: OIDC/JWT, Kubernetes service accounts, Cognito | Yes | All, in different forms |
@@ -39,11 +43,9 @@ Policy, **Google** Agent Gateway, **TokenOps** (in-process SDK).
 |---|---|---|---|
 | High availability with shared state across replicas | Single replica | All hosted products; agentgateway | Redis-backed run and quota state |
 | Act as the user on SaaS and data tools (OAuth on-behalf-of, token exchange, credential vault) | No | agentgateway, Kong, AWS, Portkey, LiteLLM | Entra on-behalf-of and RFC 8693 |
-| Guardrail services (content safety, prompt injection) on prompts, tool arguments and results | Regex PII masking only | Kong, Azure, agentgateway, Portkey, LiteLLM, Cloudflare | A guardrail hook, for example NVIDIA NeMo Guardrails |
 | OpenTelemetry GenAI traces | Run ID only | agentgateway, Portkey, LiteLLM, Agent Router | Spans per run |
 | Policy language (Cedar, CEL, OPA) | YAML allow-lists | AWS (Cedar), agentgateway (CEL, OPA) | Cedar |
 | Inference-pool and KV-cache-aware routing | Run-pinned pods | Agent Router, agentgateway, Kong | Gateway API Inference Extension |
-| Canary and A/B routing between model versions | No | Portkey, LiteLLM, Cloudflare | Weighted routes |
 | MCP registry and virtual MCP servers | Config lists | Kong, Portkey, Google, IBM ContextForge, agentgateway | Later |
 | Audit export to SIEM in a standard format | JSON Lines to stdout | Cloudflare, LiteLLM, Portkey, Azure Monitor | OCSF or OTLP logs |
 | Admin console | API only | All commercial products | Later |
@@ -53,6 +55,7 @@ Policy, **Google** Agent Gateway, **TokenOps** (in-process SDK).
 | Capability | Who has it | Why not |
 |---|---|---|
 | Translation between provider APIs (Anthropic, Bedrock, Gemini) | LiteLLM, Kong, Azure APIM, Portkey | Self-hosted NIM and vLLM are OpenAI-compatible. For other providers, run LiteLLM behind agentgw. |
-| Semantic caching | Kong, Azure, Portkey, LiteLLM | Agent prompts rarely repeat, and a cache can serve stale answers. |
+| Semantic caching | Kong, Azure, Portkey, LiteLLM | A near match can return the wrong answer to an agent that acts on it. agentgw caches exact matches only. |
+| Built-in partner guardrail catalog | Portkey | The webhook check connects any guardrail service, such as NVIDIA NeMo Guardrails. |
 | Prompt templates and versioning | Kong, Portkey | Belongs in the application. |
 | Batch APIs, data-residency routing | Portkey, LiteLLM | Not needed for self-hosted models in one account. |

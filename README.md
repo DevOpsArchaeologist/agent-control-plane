@@ -86,6 +86,13 @@ make build
   hidden and its calls are refused until an operator approves the change.
   This stops a poisoned description from reaching the model; it does not
   detect a server that changes behavior behind the same description.
+- Guardrail checks on prompts, model output, MCP tool arguments and tool
+  results: regular expressions, phrases, or a call to an external
+  guardrail service. Each check denies or only records.
+- Weighted routing for canaries and A/B tests. Each run stays on the model
+  it was given, so a task never switches models halfway.
+- Retries with backoff that honor `Retry-After`, and a response cache for
+  identical requests. Cache hits still count toward loop detection.
 - Human approval for chosen tools. The approval is single-use.
 - No double side effects: a retried call to a tool listed in
   `side_effect_tools` gets the stored result instead of running again.

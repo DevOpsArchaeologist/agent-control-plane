@@ -7,6 +7,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,10 +19,13 @@ import (
 	"time"
 
 	"agentgw/internal/authn"
+	"agentgw/internal/cache"
 	"agentgw/internal/config"
 	"agentgw/internal/governor"
+	"agentgw/internal/guardrails"
 	"agentgw/internal/ledger"
 	"agentgw/internal/quota"
+	"agentgw/internal/retry"
 	"agentgw/internal/router"
 	"agentgw/internal/runctx"
 	"agentgw/internal/toolpin"
@@ -38,6 +42,8 @@ const (
 	// HeaderDedup is set to "hit" when a side-effecting tool call was
 	// answered from the run's idempotency cache.
 	HeaderDedup = "X-Agent-Dedup"
+	// HeaderCache is "hit" or "miss" on models with a response cache.
+	HeaderCache = "X-Agent-Cache"
 )
 
 // Server is the gateway data plane.
@@ -57,6 +63,12 @@ type Server struct {
 	pins toolpin.Registry
 	// quotas limits usage per agent or user over calendar windows.
 	quotas *quota.Tracker
+	// guards runs content checks on prompts, output, tool arguments and results.
+	guards *guardrails.Engine
+	// caches holds the response cache of each model that has one.
+	caches map[string]*cache.Cache
+	// sleep waits between retries; tests may shorten it.
+	sleep func(ctx context.Context, d time.Duration) error
 }
 
 // New wires a gateway server.
@@ -73,6 +85,14 @@ func New(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
 		pins:   toolpin.FromConfig(cfg.MCPServers),
 		quotas: quota.FromConfig(cfg.Quotas, time.Now),
 		peers:  map[string]config.A2APeer{},
+		caches: map[string]*cache.Cache{},
+		sleep:  sleepCtx,
+	}
+	s.guards = guardrails.New(cfg.Guardrails.Checks, s.client)
+	for _, m := range cfg.Models {
+		if m.Cache != nil {
+			s.caches[m.Name] = cache.New(m.Cache.MaxEntries, m.Cache.TTL.Duration, time.Now)
+		}
 	}
 	for _, m := range cfg.MCPServers {
 		s.mcp[m.Name] = m
@@ -245,6 +265,7 @@ const (
 	rpcUpstreamError    = -32004
 	rpcToolChanged      = -32005
 	rpcQuotaExceeded    = -32006
+	rpcGuardrailDenied  = -32007
 )
 
 func rpcError(w http.ResponseWriter, id json.RawMessage, code int, msg string, data any) {
@@ -359,4 +380,67 @@ func (s *Server) overQuota(w http.ResponseWriter, c *call, target string, rpcID 
 	w.Header().Set("Retry-After", strconv.Itoa(max(retry, 1)))
 	httpError(w, http.StatusTooManyRequests, "quota_exceeded", ex.Error())
 	return true
+}
+
+// sleepCtx waits for d, or returns early with the context's error.
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// retryPolicy converts config; nil means no retries.
+func retryPolicy(r *config.Retry) retry.Policy {
+	if r == nil {
+		return retry.Policy{}
+	}
+	return retry.Policy{Attempts: r.Attempts, Base: r.Backoff.Duration, Max: r.MaxBackoff.Duration, OnStatus: r.OnStatus}
+}
+
+// retryRounds runs try over a model's or service's backends, then retries
+// the whole round with backoff while the policy allows. try returns
+// whether it finished (served or gave a final answer), and otherwise the
+// upstream status (0 for a network error) and its Retry-After. retryRounds
+// returns whether a round finished.
+func (s *Server) retryRounds(ctx context.Context, p retry.Policy, try func() (done bool, status int, retryAfter time.Duration)) bool {
+	for attempt := 0; ; attempt++ {
+		done, status, after := try()
+		if done {
+			return true
+		}
+		if attempt >= p.Attempts || !p.Retryable(status) {
+			return false
+		}
+		d, ok := p.Delay(attempt, after)
+		if !ok || s.sleep(ctx, d) != nil {
+			return false
+		}
+	}
+}
+
+// guard runs the checks for stage, records every verdict, and returns the
+// first denial, or nil. text is only computed when a check applies.
+func (s *Server) guard(ctx context.Context, c *call, stage guardrails.Stage, step int, target string, text func() string) *guardrails.Verdict {
+	if !s.guards.Applies(stage, c.agent.ID) {
+		return nil
+	}
+	vs := s.guards.Evaluate(ctx, stage, c.agent.ID, c.rc.RunID, text())
+	for _, v := range vs {
+		typ := ledger.GuardrailFlagged
+		if v.Action == "deny" {
+			typ = ledger.GuardrailBlocked
+		}
+		s.record(c, ledger.Event{Type: typ, Step: step, Target: target, Reason: v.Reason,
+			Detail: map[string]any{"check": v.Check, "stage": string(v.Stage)}})
+	}
+	return guardrails.Denied(vs)
+}
+
+func guardrailMessage(v *guardrails.Verdict) string {
+	return "guardrail " + v.Check + " denied the " + strings.ReplaceAll(string(v.Stage), "_", " ") + ": " + v.Reason
 }

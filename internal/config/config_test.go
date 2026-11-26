@@ -295,3 +295,84 @@ func TestQuotasValidation(t *testing.T) {
 		}
 	}
 }
+
+const twoModels = `{auth: {mode: header}, models: [
+  {name: big, backends: ["http://big/v1"]},
+  {name: small, backends: ["http://small/v1"]}`
+
+func TestRoutingRetryCacheConfig(t *testing.T) {
+	c, err := Parse([]byte(twoModels + `,
+  {name: planner, targets: [{model: big, weight: 90}, {model: small, weight: 10}]},
+  {name: cached, backends: ["http://c/v1"], retry: {attempts: 2}, cache: {}}],
+  services: [{name: ocr, backends: ["http://o"], paths: ["/v1/ocr"], retry: {attempts: 1, on_status: [503]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	planner, _ := c.Model("planner")
+	cached, _ := c.Model("cached")
+	if !planner.Routed() || planner.Targets[1].Weight != 10 {
+		t.Fatalf("targets not parsed: %+v", planner)
+	}
+	if r := cached.Retry; r.Attempts != 2 || r.Backoff.Duration != 250*time.Millisecond || r.MaxBackoff.Duration != 5*time.Second {
+		t.Fatalf("retry defaults: %+v", r)
+	}
+	if cached.Cache.TTL.Duration != 10*time.Minute || cached.Cache.MaxEntries != 1000 {
+		t.Fatalf("cache defaults: %+v", cached.Cache)
+	}
+	if c.Services[0].Retry.OnStatus[0] != 503 {
+		t.Fatalf("service retry: %+v", c.Services[0].Retry)
+	}
+}
+
+func TestRoutingRetryCacheValidation(t *testing.T) {
+	cases := map[string]string{
+		"has no backends or discovery":         `, {name: r, backends: ["http://x"], targets: [{model: big, weight: 1}]}]}`,
+		`target "nope" is not a configured`:    `, {name: r, targets: [{model: nope, weight: 1}]}]}`,
+		"has targets of its own":               `, {name: r, targets: [{model: big, weight: 1}]}, {name: r2, targets: [{model: r, weight: 1}]}]}`,
+		"is listed twice":                      `, {name: r, targets: [{model: big, weight: 1}, {model: big, weight: 2}]}]}`,
+		"weight must not be negative":          `, {name: r, targets: [{model: big, weight: -1}, {model: small, weight: 5}]}]}`,
+		"must add up to more than 0":           `, {name: r, targets: [{model: big, weight: 0}]}]}`,
+		"name one of its targets instead":      `, {name: r, targets: [{model: big, weight: 1}]}, {name: x, backends: ["http://x"], fallback: r}]}`,
+		"retry.attempts must be between":       `, {name: x, backends: ["http://x"], retry: {attempts: 11}}]}`,
+		"retry.max_backoff must be at least":   `, {name: x, backends: ["http://x"], retry: {attempts: 1, backoff: 2s, max_backoff: 1s}}]}`,
+		"retry.on_status must list 4xx or 5xx": `, {name: x, backends: ["http://x"], retry: {attempts: 1, on_status: [200]}}]}`,
+		"cache ttl and max_entries":            `, {name: x, backends: ["http://x"], cache: {max_entries: -1}}]}`,
+	}
+	for want, y := range cases {
+		if _, err := Parse([]byte(twoModels + y)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+}
+
+func TestGuardrailChecksConfig(t *testing.T) {
+	c, err := Parse([]byte(`{auth: {mode: header}, guardrails: {checks: [
+		{name: secrets, stages: [llm_input, tool_args], regex: "(?i)api[_-]?key"},
+		{name: nemo, stages: [llm_output], webhook: {url: "http://nemo:8000/check"}, action: log}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := c.Guardrails.Checks
+	if g[0].Action != "deny" || g[1].Webhook.Timeout.Duration != 2*time.Second || g[1].Webhook.OnError != "deny" {
+		t.Fatalf("guardrail defaults: %+v %+v", g[0], g[1].Webhook)
+	}
+}
+
+func TestGuardrailChecksValidation(t *testing.T) {
+	cases := map[string]string{
+		"guardrail check with empty name":    `[{stages: [llm_input], regex: x}]`,
+		"duplicate guardrail check":          `[{name: a, stages: [llm_input], regex: x}, {name: a, stages: [llm_input], regex: y}]`,
+		"needs at least one stage":           `[{name: a, regex: x}]`,
+		"stage must be llm_input":            `[{name: a, stages: [prompt], regex: x}]`,
+		"needs regex, contains or webhook":   `[{name: a, stages: [llm_input]}]`,
+		"invalid regex":                      `[{name: a, stages: [llm_input], regex: "("}]`,
+		"action must be deny or log":         `[{name: a, stages: [llm_input], regex: x, action: block}]`,
+		"webhook url must be an http":        `[{name: a, stages: [llm_input], webhook: {url: "ftp://x"}}]`,
+		"webhook on_error must be deny or a": `[{name: a, stages: [llm_input], webhook: {url: "http://x", on_error: retry}}]`,
+	}
+	for want, checks := range cases {
+		if _, err := Parse([]byte(`{auth: {mode: header}, guardrails: {checks: ` + checks + `}}`)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+}

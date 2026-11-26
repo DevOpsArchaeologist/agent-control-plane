@@ -5,7 +5,10 @@ package router
 
 import (
 	"context"
+	"fmt"
 	"testing"
+
+	"pgregory.net/rapid"
 
 	"agentgw/internal/config"
 )
@@ -92,5 +95,60 @@ services:
 	}
 	if len(r.ServiceCandidates("m", "run-1")) != 0 {
 		t.Fatal("a chat model must not be usable as a service")
+	}
+}
+
+const routedCfg = `
+auth: {mode: header}
+models:
+  - {name: big, backends: [http://big/v1]}
+  - {name: small, backends: [http://small/v1]}
+  - {name: off, backends: [http://off/v1]}
+  - name: planner
+    targets: [{model: big, weight: %d}, {model: small, weight: %d}, {model: off, weight: 0}]
+`
+
+// A run always gets the same target, a target with weight 0 never gets a
+// run, and each target's share of runs follows its weight.
+func TestPickFollowsWeightsAndSticksToRun(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		wb := rapid.IntRange(0, 100).Draw(t, "big")
+		ws := rapid.IntRange(0, 100).Draw(t, "small")
+		if wb+ws == 0 {
+			ws = 1
+		}
+		c, err := config.Parse([]byte(fmt.Sprintf(routedCfg, wb, ws)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := New(c)
+		const runs = 2000
+		got := map[string]int{}
+		for i := 0; i < runs; i++ {
+			run := fmt.Sprintf("run_%d", i)
+			m, ok := r.Pick("planner", run)
+			if !ok {
+				t.Fatal("planner is routed")
+			}
+			if again, _ := r.Pick("planner", run); again != m {
+				t.Fatalf("run %s moved from %s to %s", run, m, again)
+			}
+			got[m]++
+		}
+		if got["off"] > 0 {
+			t.Fatalf("weight-0 target got %d runs", got["off"])
+		}
+		share := float64(got["big"]) / runs
+		want := float64(wb) / float64(wb+ws)
+		if share < want-0.05 || share > want+0.05 {
+			t.Fatalf("big got %.3f of runs, weight says %.3f", share, want)
+		}
+	})
+}
+
+func TestPickPassesThroughPlainModels(t *testing.T) {
+	r := newRouter(t, fmt.Sprintf(routedCfg, 1, 1))
+	if m, ok := r.Pick("big", "run_1"); ok || m != "big" {
+		t.Fatalf("plain model: %s %v", m, ok)
 	}
 }

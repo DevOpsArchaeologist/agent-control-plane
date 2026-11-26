@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -84,6 +85,31 @@ type Service struct {
 	PricePerCall float64    `yaml:"price_per_call"`
 	APIKeyEnv    string     `yaml:"api_key_env"`
 	Timeout      Duration   `yaml:"timeout"`
+	Retry        *Retry     `yaml:"retry"`
+}
+
+// Retry retries a model or service whose backends all failed, with
+// exponential backoff. The whole retry happens inside one run step.
+type Retry struct {
+	// Attempts is how many more rounds over the backends to try.
+	Attempts   int      `yaml:"attempts"`
+	Backoff    Duration `yaml:"backoff"`     // first wait (default 250ms)
+	MaxBackoff Duration `yaml:"max_backoff"` // longest wait (default 5s)
+	// OnStatus lists the upstream statuses to retry (default 429, 500,
+	// 502, 503, 504). Network errors are always retried.
+	OnStatus []int `yaml:"on_status"`
+}
+
+// Target is one model behind a routed model name, with its share of runs.
+type Target struct {
+	Model  string `yaml:"model"`
+	Weight int    `yaml:"weight"`
+}
+
+// ResponseCache caches identical non-streaming chat completions.
+type ResponseCache struct {
+	TTL        Duration `yaml:"ttl"`         // default 10m
+	MaxEntries int      `yaml:"max_entries"` // default 1000
 }
 
 // Service looks up a service by name.
@@ -201,6 +227,32 @@ type Guardrails struct {
 	// RedactPII masks emails, SSNs and card numbers in prompts sent to
 	// models marked external.
 	RedactPII bool `yaml:"redact_pii"`
+	// Checks inspect prompts, model output, tool arguments and tool
+	// results, and deny or log what they match.
+	Checks []GuardrailCheck `yaml:"checks"`
+}
+
+// GuardrailCheck is one content check. It matches when any of its
+// detectors (regex, contains, webhook) matches.
+type GuardrailCheck struct {
+	Name string `yaml:"name"`
+	// Stages are where the check runs: llm_input, llm_output, tool_args,
+	// tool_result.
+	Stages   []string          `yaml:"stages"`
+	Agents   []string          `yaml:"agents"` // agent ID globs; empty means all
+	Regex    string            `yaml:"regex"`
+	Contains []string          `yaml:"contains"` // case-insensitive phrases
+	Webhook  *GuardrailWebhook `yaml:"webhook"`
+	Action   string            `yaml:"action"` // deny (default) or log
+}
+
+// GuardrailWebhook asks an external guardrail service, such as NVIDIA NeMo
+// Guardrails behind a small adapter, whether content is allowed.
+type GuardrailWebhook struct {
+	URL           string   `yaml:"url"`
+	AuthHeaderEnv string   `yaml:"auth_header_env"`
+	Timeout       Duration `yaml:"timeout"`  // default 2s
+	OnError       string   `yaml:"on_error"` // deny (default) or allow
 }
 
 // Agent is an identity allowed to use the gateway.
@@ -246,7 +298,16 @@ type Model struct {
 	Summarizer      string  `yaml:"summarizer"`
 	PriceInputPerM  float64 `yaml:"price_input_per_m"`
 	PriceOutputPerM float64 `yaml:"price_output_per_m"`
+	// Targets makes this name a routed model: each run goes to one of the
+	// targets, chosen by weight, and stays there. A routed model has no
+	// backends of its own.
+	Targets []Target       `yaml:"targets"`
+	Retry   *Retry         `yaml:"retry"`
+	Cache   *ResponseCache `yaml:"cache"`
 }
+
+// Routed reports whether the model is a weighted route over other models.
+func (m Model) Routed() bool { return len(m.Targets) > 0 }
 
 // Discovery resolves backends from DNS, e.g. a Kubernetes headless Service,
 // so session affinity can pin a run to an individual pod's KV cache.
@@ -360,6 +421,15 @@ func (c *Config) applyDefaults() {
 		if m.ContextOverflow == "" {
 			m.ContextOverflow = "fallback"
 		}
+		m.Retry.applyDefaults()
+		if m.Cache != nil {
+			if m.Cache.TTL.Duration == 0 {
+				m.Cache.TTL.Duration = 10 * time.Minute
+			}
+			if m.Cache.MaxEntries == 0 {
+				m.Cache.MaxEntries = 1000
+			}
+		}
 		if m.Discovery != nil {
 			if m.Discovery.Scheme == "" {
 				m.Discovery.Scheme = "http"
@@ -377,12 +447,27 @@ func (c *Config) applyDefaults() {
 		if sv.Timeout.Duration == 0 {
 			sv.Timeout.Duration = 2 * time.Minute
 		}
+		sv.Retry.applyDefaults()
 		if sv.Discovery != nil {
 			if sv.Discovery.Scheme == "" {
 				sv.Discovery.Scheme = "http"
 			}
 			if sv.Discovery.Refresh.Duration == 0 {
 				sv.Discovery.Refresh.Duration = 15 * time.Second
+			}
+		}
+	}
+	for i := range c.Guardrails.Checks {
+		g := &c.Guardrails.Checks[i]
+		if g.Action == "" {
+			g.Action = "deny"
+		}
+		if g.Webhook != nil {
+			if g.Webhook.Timeout.Duration == 0 {
+				g.Webhook.Timeout.Duration = 2 * time.Second
+			}
+			if g.Webhook.OnError == "" {
+				g.Webhook.OnError = "deny"
 			}
 		}
 	}
@@ -424,8 +509,18 @@ func (c *Config) validate() error {
 			return fmt.Errorf("duplicate model %q", m.Name)
 		}
 		seen["model:"+m.Name] = true
-		if len(m.Backends) == 0 && m.Discovery == nil {
+		if m.Routed() {
+			if len(m.Backends) > 0 || m.Discovery != nil {
+				return fmt.Errorf("model %q: a model with targets has no backends or discovery", m.Name)
+			}
+		} else if len(m.Backends) == 0 && m.Discovery == nil {
 			return fmt.Errorf("model %q: needs backends or discovery", m.Name)
+		}
+		if err := m.Retry.validate("model " + strconv.Quote(m.Name)); err != nil {
+			return err
+		}
+		if m.Cache != nil && (m.Cache.TTL.Duration < 0 || m.Cache.MaxEntries < 0) {
+			return fmt.Errorf("model %q: cache ttl and max_entries must not be negative", m.Name)
 		}
 		if m.Affinity != "run" && m.Affinity != "none" {
 			return fmt.Errorf("model %q: affinity must be run or none", m.Name)
@@ -436,6 +531,9 @@ func (c *Config) validate() error {
 		if m.ContextWindow < 0 {
 			return fmt.Errorf("model %q: context_window must not be negative", m.Name)
 		}
+	}
+	if err := c.validateTargets(); err != nil {
+		return err
 	}
 	for _, m := range c.Models {
 		if m.Fallback != "" && !seen["model:"+m.Fallback] {
@@ -459,6 +557,9 @@ func (c *Config) validate() error {
 		return err
 	}
 	if err := c.validateQuotas(); err != nil {
+		return err
+	}
+	if err := c.validateGuardrails(); err != nil {
 		return err
 	}
 	for _, s := range c.MCPServers {
@@ -530,6 +631,9 @@ func (c *Config) validateServices(seen map[string]bool) error {
 			return fmt.Errorf("service %q: affinity must be run or none", sv.Name)
 		case sv.PricePerCall < 0:
 			return fmt.Errorf("service %q: price_per_call must not be negative", sv.Name)
+		}
+		if err := sv.Retry.validate("service " + strconv.Quote(sv.Name)); err != nil {
+			return err
 		}
 		seen["service:"+sv.Name] = true
 		for _, p := range sv.Paths {
@@ -669,6 +773,125 @@ func (c *Config) validateQuotas() error {
 		}
 		if q.MaxRequests == 0 && q.MaxTokens == 0 && q.MaxCostUSD == 0 {
 			return fmt.Errorf("quota %q: needs at least one of max_requests, max_tokens or max_cost_usd", q.Name)
+		}
+	}
+	return nil
+}
+
+func (r *Retry) applyDefaults() {
+	if r == nil {
+		return
+	}
+	if r.Backoff.Duration == 0 {
+		r.Backoff.Duration = 250 * time.Millisecond
+	}
+	if r.MaxBackoff.Duration == 0 {
+		r.MaxBackoff.Duration = 5 * time.Second
+	}
+}
+
+func (r *Retry) validate(owner string) error {
+	if r == nil {
+		return nil
+	}
+	if r.Attempts < 0 || r.Attempts > 10 {
+		return fmt.Errorf("%s: retry.attempts must be between 0 and 10", owner)
+	}
+	if r.Backoff.Duration < 0 || r.MaxBackoff.Duration < r.Backoff.Duration {
+		return fmt.Errorf("%s: retry.max_backoff must be at least retry.backoff", owner)
+	}
+	for _, st := range r.OnStatus {
+		if st < 400 || st > 599 {
+			return fmt.Errorf("%s: retry.on_status must list 4xx or 5xx codes, got %d", owner, st)
+		}
+	}
+	return nil
+}
+
+// Model looks up a model by name.
+func (c *Config) Model(name string) (*Model, bool) {
+	for i := range c.Models {
+		if c.Models[i].Name == name {
+			return &c.Models[i], true
+		}
+	}
+	return nil, false
+}
+
+// validateTargets checks routed models: targets are distinct, configured,
+// not routed themselves, and have a positive total weight. Fallbacks and
+// summarizers must name real models, not routes.
+func (c *Config) validateTargets() error {
+	for _, m := range c.Models {
+		for _, ref := range []struct{ field, name string }{{"fallback", m.Fallback}, {"summarizer", m.Summarizer}} {
+			if t, ok := c.Model(ref.name); ok && t.Routed() {
+				return fmt.Errorf("model %q: %s %q has targets; name one of its targets instead", m.Name, ref.field, ref.name)
+			}
+		}
+		if !m.Routed() {
+			continue
+		}
+		total, seen := 0, map[string]bool{}
+		for _, t := range m.Targets {
+			tm, ok := c.Model(t.Model)
+			switch {
+			case !ok:
+				return fmt.Errorf("model %q: target %q is not a configured model", m.Name, t.Model)
+			case tm.Routed():
+				return fmt.Errorf("model %q: target %q has targets of its own", m.Name, t.Model)
+			case seen[t.Model]:
+				return fmt.Errorf("model %q: target %q is listed twice", m.Name, t.Model)
+			case t.Weight < 0:
+				return fmt.Errorf("model %q: target %q weight must not be negative", m.Name, t.Model)
+			}
+			seen[t.Model] = true
+			total += t.Weight
+		}
+		if total == 0 {
+			return fmt.Errorf("model %q: target weights must add up to more than 0", m.Name)
+		}
+	}
+	return nil
+}
+
+var guardrailStages = []string{"llm_input", "llm_output", "tool_args", "tool_result"}
+
+func (c *Config) validateGuardrails() error {
+	seen := map[string]bool{}
+	for _, g := range c.Guardrails.Checks {
+		if g.Name == "" {
+			return fmt.Errorf("guardrail check with empty name")
+		}
+		if seen[g.Name] {
+			return fmt.Errorf("duplicate guardrail check %q", g.Name)
+		}
+		seen[g.Name] = true
+		if len(g.Stages) == 0 {
+			return fmt.Errorf("guardrail check %q: needs at least one stage", g.Name)
+		}
+		for _, st := range g.Stages {
+			if !slices.Contains(guardrailStages, st) {
+				return fmt.Errorf("guardrail check %q: stage must be llm_input, llm_output, tool_args or tool_result, got %q", g.Name, st)
+			}
+		}
+		if g.Regex == "" && len(g.Contains) == 0 && g.Webhook == nil {
+			return fmt.Errorf("guardrail check %q: needs regex, contains or webhook", g.Name)
+		}
+		if g.Regex != "" {
+			if _, err := regexp.Compile(g.Regex); err != nil {
+				return fmt.Errorf("guardrail check %q: invalid regex: %w", g.Name, err)
+			}
+		}
+		if g.Action != "deny" && g.Action != "log" {
+			return fmt.Errorf("guardrail check %q: action must be deny or log", g.Name)
+		}
+		if w := g.Webhook; w != nil {
+			if u, err := url.Parse(w.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return fmt.Errorf("guardrail check %q: webhook url must be an http or https URL", g.Name)
+			}
+			if w.OnError != "deny" && w.OnError != "allow" {
+				return fmt.Errorf("guardrail check %q: webhook on_error must be deny or allow", g.Name)
+			}
 		}
 	}
 	return nil
