@@ -1,3 +1,6 @@
+// Copyright 2026 Asis Sethi
+// SPDX-License-Identifier: Apache-2.0
+
 // Package policy decides what an agent may call. Tools, services and A2A
 // peers are default-deny; models are default-allow (spend is bounded by the
 // governor).

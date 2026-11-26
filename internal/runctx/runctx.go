@@ -1,3 +1,6 @@
+// Copyright 2026 Asis Sethi
+// SPDX-License-Identifier: Apache-2.0
+
 // Package runctx carries the identity of an agent run across LLM, MCP and
 // A2A hops. The run ID is the primary key for budgets, audit and routing.
 package runctx

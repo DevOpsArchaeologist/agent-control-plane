@@ -1,3 +1,6 @@
+# Copyright 2026 Asis Sethi
+# SPDX-License-Identifier: Apache-2.0
+
 GOLANGCI_LINT ?= golangci-lint
 GOVULNCHECK   ?= $(shell go env GOPATH)/bin/govulncheck
 VERSION       ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -22,8 +25,13 @@ cover: ## Run tests and open a coverage report
 	go tool cover -func=coverage.out | tail -1
 
 .PHONY: lint
-lint: ## Run golangci-lint
+lint: headers ## Run golangci-lint and check license headers
 	$(GOLANGCI_LINT) run ./...
+
+.PHONY: headers
+headers: ## Check scripts, Makefile and Dockerfile carry the license header (Go files are checked by goheader)
+	@missing=$$(git ls-files '*.sh' '*.py' Makefile Dockerfile | xargs grep -L 'SPDX-License-Identifier: Apache-2.0'); \
+	if [ -n "$$missing" ]; then echo "missing license header:"; echo "$$missing"; exit 1; fi
 
 .PHONY: fmt
 fmt: ## Format code

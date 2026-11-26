@@ -1,3 +1,6 @@
+// Copyright 2026 Asis Sethi
+// SPDX-License-Identifier: Apache-2.0
+
 // Command agentgw is an agent control plane gateway: it proxies LLM, MCP and
 // A2A traffic and governs each agent run (budgets, loops, policy, audit).
 package main

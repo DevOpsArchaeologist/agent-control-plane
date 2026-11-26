@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 Asis Sethi
+# SPDX-License-Identifier: Apache-2.0
+
 # Join the slides and the terminal recording into demo/out/demo.mp4 and
 # demo/out/demo.gif. Needs Google Chrome (to render slides) and ffmpeg.
 set -euo pipefail

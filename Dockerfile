@@ -1,4 +1,6 @@
 # syntax=docker/dockerfile:1
+# Copyright 2026 Asis Sethi
+# SPDX-License-Identifier: Apache-2.0
 
 # Build stage. Images are pinned by digest; Dependabot keeps them current.
 FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
@@ -17,6 +19,7 @@ LABEL org.opencontainers.image.source="https://github.com/DevOpsArchaeologist/ag
       org.opencontainers.image.description="Agent control plane gateway" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /out/agentgw /usr/local/bin/agentgw
+COPY LICENSE NOTICE /licenses/
 USER nonroot:nonroot
 EXPOSE 8080 9090
 ENTRYPOINT ["/usr/local/bin/agentgw"]

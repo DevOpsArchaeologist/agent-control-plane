@@ -1,3 +1,6 @@
+// Copyright 2026 Asis Sethi
+// SPDX-License-Identifier: Apache-2.0
+
 // Package gateway is the data plane: it proxies OpenAI-compatible LLM
 // calls, MCP tool calls and A2A delegations, and enforces run context,
 // policy and the run governor in the request path.

@@ -1,3 +1,6 @@
+// Copyright 2026 Asis Sethi
+// SPDX-License-Identifier: Apache-2.0
+
 // Package quota enforces usage limits per agent or per user over calendar
 // windows (minute, hour, day, month in UTC): requests, tokens and dollars.
 //

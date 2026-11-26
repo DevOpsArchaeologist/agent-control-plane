@@ -1,3 +1,6 @@
+// Copyright 2026 Asis Sethi
+// SPDX-License-Identifier: Apache-2.0
+
 // Package router picks model backends. With affinity "run", every call in a
 // run goes to the same backend (rendezvous hashing), so a self-hosted vLLM
 // pod keeps the run's growing prompt prefix warm in its KV cache. Backends

@@ -1,3 +1,6 @@
+// Copyright 2026 Asis Sethi
+// SPDX-License-Identifier: Apache-2.0
+
 // Package guardrails masks sensitive data before prompts leave the trust
 // boundary. Pattern matching is a baseline, not a DLP product: it catches
 // emails, US SSNs and Luhn-valid card numbers.
