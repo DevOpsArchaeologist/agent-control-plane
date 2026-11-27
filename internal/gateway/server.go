@@ -12,12 +12,15 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"agentgw/internal/alert"
 	"agentgw/internal/authn"
 	"agentgw/internal/cache"
 	"agentgw/internal/config"
@@ -25,6 +28,7 @@ import (
 	"agentgw/internal/guardrails"
 	"agentgw/internal/ledger"
 	"agentgw/internal/quota"
+	"agentgw/internal/ratelimit"
 	"agentgw/internal/retry"
 	"agentgw/internal/router"
 	"agentgw/internal/runctx"
@@ -44,6 +48,9 @@ const (
 	HeaderDedup = "X-Agent-Dedup"
 	// HeaderCache is "hit" or "miss" on models with a response cache.
 	HeaderCache = "X-Agent-Cache"
+	// HeaderWouldDeny lists the audit-only areas that would have refused
+	// the call, such as "policy, guardrails".
+	HeaderWouldDeny = "X-Agent-Would-Deny"
 )
 
 // Server is the gateway data plane.
@@ -69,6 +76,11 @@ type Server struct {
 	caches map[string]*cache.Cache
 	// sleep waits between retries; tests may shorten it.
 	sleep func(ctx context.Context, d time.Duration) error
+	// limits caps requests and tokens per minute.
+	limits *ratelimit.Limiter
+	// notifier posts budget alerts to a webhook; nil without one.
+	notifier  *alert.Notifier
+	closeOnce sync.Once
 }
 
 // New wires a gateway server.
@@ -89,6 +101,10 @@ func New(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
 		sleep:  sleepCtx,
 	}
 	s.guards = guardrails.New(cfg.Guardrails.Checks, s.client)
+	s.limits = ratelimit.FromConfig(cfg.RateLimits, time.Now)
+	if w := cfg.Alerts.Webhook; w != nil {
+		s.notifier = alert.NewNotifier(w.URL, w.AuthHeaderEnv, w.Timeout.Duration, s.client)
+	}
 	for _, m := range cfg.Models {
 		if m.Cache != nil {
 			s.caches[m.Name] = cache.New(m.Cache.MaxEntries, m.Cache.TTL.Duration, time.Now)
@@ -266,6 +282,7 @@ const (
 	rpcToolChanged      = -32005
 	rpcQuotaExceeded    = -32006
 	rpcGuardrailDenied  = -32007
+	rpcRateLimited      = -32008
 )
 
 func rpcError(w http.ResponseWriter, id json.RawMessage, code int, msg string, data any) {
@@ -365,21 +382,63 @@ func (s *Server) Quotas() *quota.Tracker { return s.quotas }
 // and writes an HTTP 429, or a JSON-RPC error when rpcID is not nil, and
 // returns true.
 func (s *Server) overQuota(w http.ResponseWriter, c *call, target string, rpcID json.RawMessage) bool {
-	err := s.quotas.Check(c.rc.AgentID, c.rc.UserID)
 	var ex *quota.Exceeded
-	if !errors.As(err, &ex) {
-		return false
+	if errors.As(s.quotas.Check(c.rc.AgentID, c.rc.UserID), &ex) {
+		detail := map[string]any{"quota": ex.Rule, "reset_at": ex.ResetAt}
+		if s.deny(w, c, "quotas", ledger.Event{Type: ledger.QuotaExceeded, Target: target, Reason: ex.Error(), Detail: detail}) {
+			retry := max(int(time.Until(ex.ResetAt).Seconds())+1, 1)
+			refuse(w, rpcID, rpcQuotaExceeded, "quota_exceeded", ex.Error(), detail, retry)
+			return true
+		}
 	}
-	s.record(c, ledger.Event{Type: ledger.QuotaExceeded, Target: target, Reason: ex.Error(),
-		Detail: map[string]any{"quota": ex.Rule, "reset_at": ex.ResetAt}})
+	var lim *ratelimit.Limited
+	if errors.As(s.limits.Allow(c.rc.AgentID, c.rc.UserID), &lim) {
+		detail := map[string]any{"rate_limit": lim.Rule, "kind": lim.Kind, "retry_after_ms": lim.RetryAfter.Milliseconds()}
+		if s.deny(w, c, "rate_limits", ledger.Event{Type: ledger.RateLimited, Target: target, Reason: lim.Error(), Detail: detail}) {
+			retry := max(int(math.Ceil(lim.RetryAfter.Seconds())), 1)
+			refuse(w, rpcID, rpcRateLimited, "rate_limited", lim.Error(), detail, retry)
+			return true
+		}
+	}
+	return false
+}
+
+// refuse answers 429 with Retry-After, or a JSON-RPC error for MCP.
+func refuse(w http.ResponseWriter, rpcID json.RawMessage, code int, typ, msg string, data map[string]any, retryAfter int) {
 	if rpcID != nil {
-		rpcError(w, rpcID, rpcQuotaExceeded, ex.Error(), map[string]any{"quota": ex.Rule, "reset_at": ex.ResetAt})
+		rpcError(w, rpcID, code, msg, data)
+		return
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+	httpError(w, http.StatusTooManyRequests, typ, msg)
+}
+
+// Close stops background work and delivers queued alerts.
+func (s *Server) Close() {
+	s.closeOnce.Do(func() { s.notifier.Close() })
+}
+
+// deny records a refusal. When area is audit-only, the event is marked
+// audit_only, the area is added to X-Agent-Would-Deny, and deny returns
+// false so the call goes ahead. Otherwise it returns true and the caller
+// refuses the call.
+func (s *Server) deny(w http.ResponseWriter, c *call, area string, e ledger.Event) bool {
+	if !s.cfg.Enforcement.Audits(area) {
+		s.record(c, e)
 		return true
 	}
-	retry := int(time.Until(ex.ResetAt).Seconds()) + 1
-	w.Header().Set("Retry-After", strconv.Itoa(max(retry, 1)))
-	httpError(w, http.StatusTooManyRequests, "quota_exceeded", ex.Error())
-	return true
+	d := map[string]any{"audit_only": true}
+	for k, v := range e.Detail {
+		d[k] = v
+	}
+	e.Detail = d
+	s.record(c, e)
+	if cur := w.Header().Get(HeaderWouldDeny); cur == "" {
+		w.Header().Set(HeaderWouldDeny, area)
+	} else if !strings.Contains(cur, area) {
+		w.Header().Set(HeaderWouldDeny, cur+", "+area)
+	}
+	return false
 }
 
 // sleepCtx waits for d, or returns early with the context's error.
@@ -425,20 +484,25 @@ func (s *Server) retryRounds(ctx context.Context, p retry.Policy, try func() (do
 
 // guard runs the checks for stage, records every verdict, and returns the
 // first denial, or nil. text is only computed when a check applies.
-func (s *Server) guard(ctx context.Context, c *call, stage guardrails.Stage, step int, target string, text func() string) *guardrails.Verdict {
+func (s *Server) guard(ctx context.Context, w http.ResponseWriter, c *call, stage guardrails.Stage, step int, target string, text func() string) *guardrails.Verdict {
 	if !s.guards.Applies(stage, c.agent.ID) {
 		return nil
 	}
 	vs := s.guards.Evaluate(ctx, stage, c.agent.ID, c.rc.RunID, text())
-	for _, v := range vs {
-		typ := ledger.GuardrailFlagged
-		if v.Action == "deny" {
-			typ = ledger.GuardrailBlocked
+	var denied *guardrails.Verdict
+	for i, v := range vs {
+		e := ledger.Event{Type: ledger.GuardrailFlagged, Step: step, Target: target, Reason: v.Reason,
+			Detail: map[string]any{"check": v.Check, "stage": string(v.Stage)}}
+		if v.Action != "deny" {
+			s.record(c, e)
+			continue
 		}
-		s.record(c, ledger.Event{Type: typ, Step: step, Target: target, Reason: v.Reason,
-			Detail: map[string]any{"check": v.Check, "stage": string(v.Stage)}})
+		e.Type = ledger.GuardrailBlocked
+		if s.deny(w, c, "guardrails", e) && denied == nil {
+			denied = &vs[i]
+		}
 	}
-	return guardrails.Denied(vs)
+	return denied
 }
 
 func guardrailMessage(v *guardrails.Verdict) string {

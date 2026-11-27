@@ -364,7 +364,7 @@ func TestGuardrailChecksValidation(t *testing.T) {
 		"duplicate guardrail check":          `[{name: a, stages: [llm_input], regex: x}, {name: a, stages: [llm_input], regex: y}]`,
 		"needs at least one stage":           `[{name: a, regex: x}]`,
 		"stage must be llm_input":            `[{name: a, stages: [prompt], regex: x}]`,
-		"needs regex, contains or webhook":   `[{name: a, stages: [llm_input]}]`,
+		"needs regex, contains, detector or": `[{name: a, stages: [llm_input]}]`,
 		"invalid regex":                      `[{name: a, stages: [llm_input], regex: "("}]`,
 		"action must be deny or log":         `[{name: a, stages: [llm_input], regex: x, action: block}]`,
 		"webhook url must be an http":        `[{name: a, stages: [llm_input], webhook: {url: "ftp://x"}}]`,
@@ -372,6 +372,52 @@ func TestGuardrailChecksValidation(t *testing.T) {
 	}
 	for want, checks := range cases {
 		if _, err := Parse([]byte(`{auth: {mode: header}, guardrails: {checks: ` + checks + `}}`)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+}
+
+func TestEnterpriseControlsConfig(t *testing.T) {
+	c, err := Parse([]byte(`{auth: {mode: header},
+		rate_limits: [{name: agent-rpm, scope: agent, requests_per_minute: 60, tokens_per_minute: 100000}],
+		enforcement: {audit_only: [policy, guardrails]},
+		alerts: {thresholds: [0.8, 0.5, 1], webhook: {url: "https://hooks.example.com/agentgw"}},
+		ledger: {otlp: {endpoint: "http://otel-collector:4318"}},
+		guardrails: {checks: [{name: injection, stages: [llm_input, tool_result], detector: prompt_injection}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RateLimits[0].TokensPerMinute != 100000 || !c.Enforcement.Audits("policy") || c.Enforcement.Audits("quotas") {
+		t.Fatalf("rate limits or enforcement: %+v %+v", c.RateLimits, c.Enforcement)
+	}
+	if got := c.Alerts.Thresholds; len(got) != 3 || got[0] != 0.5 || got[2] != 1 || c.Alerts.Webhook.Timeout.Duration != 5*time.Second {
+		t.Fatalf("alerts must be sorted with defaults: %+v", c.Alerts)
+	}
+	o := c.Ledger.OTLP
+	if !o.LogsOn() || !o.TracesOn() || o.FlushInterval.Duration != 2*time.Second || o.Timeout.Duration != 10*time.Second {
+		t.Fatalf("otlp defaults: %+v", o)
+	}
+	all, _ := Parse([]byte(`{auth: {mode: header}, enforcement: {audit_only: [all]}}`))
+	if !all.Enforcement.Audits("tool_pinning") || !all.Enforcement.Audits("rate_limits") {
+		t.Fatal("all must cover every area")
+	}
+}
+
+func TestEnterpriseControlsValidation(t *testing.T) {
+	cases := map[string]string{
+		"rate limit with empty name":                  `rate_limits: [{scope: agent, requests_per_minute: 1}]`,
+		"duplicate rate limit":                        `rate_limits: [{name: r, scope: agent, requests_per_minute: 1}, {name: r, scope: agent, requests_per_minute: 1}]`,
+		`rate limit "r": scope must be agent or user`: `rate_limits: [{name: r, scope: team, requests_per_minute: 1}]`,
+		"needs requests_per_minute or tokens":         `rate_limits: [{name: r, scope: agent}]`,
+		`rate limit "r": limits must not be negative`: `rate_limits: [{name: r, scope: agent, requests_per_minute: -1, tokens_per_minute: 5}]`,
+		"audit_only must list":                        `enforcement: {audit_only: [budgets]}`,
+		"thresholds must be above 0 and at most 1":    `alerts: {thresholds: [1.5]}`,
+		"alerts webhook url":                          `alerts: {webhook: {url: "ftp://x"}}`,
+		"ledger.otlp.endpoint must be":                `ledger: {otlp: {endpoint: "otel:4318"}}`,
+		"detector must be prompt_injection":           `guardrails: {checks: [{name: a, stages: [llm_input], detector: magic}]}`,
+	}
+	for want, y := range cases {
+		if _, err := Parse([]byte("{auth: {mode: header}, " + y + "}")); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: got %v", want, err)
 		}
 	}

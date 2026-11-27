@@ -18,7 +18,8 @@ instructions back into the prompt.
 `llm_input`, `llm_output` (non-streaming responses), `tool_args` and
 `tool_result`, optionally for some agents only. A check fires when its
 `regex` matches, a `contains` phrase appears (case-insensitive), or its
-`webhook` answers `{"allow": false}`. The webhook lets any guardrail
+`webhook` answers `{"allow": false}`, or its built-in `detector`
+(`prompt_injection`, a heuristic for common injection phrasings) fires. The webhook lets any guardrail
 service plug in, such as NVIDIA NeMo Guardrails behind an adapter; on
 failure it denies unless `on_error: allow`.
 

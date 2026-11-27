@@ -113,6 +113,9 @@ func (e *Engine) run(ctx context.Context, c check, stage Stage, agent, runID, te
 	if c.re != nil && c.re.MatchString(text) {
 		return "matched pattern", true
 	}
+	if c.cfg.Detector == "prompt_injection" && PromptInjection(text) {
+		return "possible prompt injection", true
+	}
 	if len(c.contains) > 0 {
 		lower := strings.ToLower(text)
 		for i, w := range c.contains {

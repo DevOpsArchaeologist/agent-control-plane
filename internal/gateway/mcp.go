@@ -90,18 +90,24 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 		if st == toolpin.Unpinned {
 			reason = "tool definition is not pinned"
 		}
-		s.record(c, ledger.Event{Type: ledger.PolicyDeny, Target: target, Fingerprint: fp, Reason: reason})
-		rpcError(w, req.ID, rpcToolChanged, target+": "+reason+"; an operator must approve it",
-			map[string]any{"tool_status": st.String()})
-		return
+		if s.deny(w, c, "tool_pinning", ledger.Event{Type: ledger.PolicyDeny, Target: target, Fingerprint: fp, Reason: reason}) {
+			rpcError(w, req.ID, rpcToolChanged, target+": "+reason+"; an operator must approve it",
+				map[string]any{"tool_status": st.String()})
+			return
+		}
 	}
 
 	switch policy.Tool(c.agent, target) {
 	case policy.Deny:
-		s.record(c, ledger.Event{Type: ledger.PolicyDeny, Target: target, Fingerprint: fp, Reason: "tool not allowed"})
-		rpcError(w, req.ID, rpcPolicyDenied, "policy denied: agent "+c.agent.ID+" may not call "+target, nil)
-		return
+		if s.deny(w, c, "policy", ledger.Event{Type: ledger.PolicyDeny, Target: target, Fingerprint: fp, Reason: "tool not allowed"}) {
+			rpcError(w, req.ID, rpcPolicyDenied, "policy denied: agent "+c.agent.ID+" may not call "+target, nil)
+			return
+		}
 	case policy.RequireApproval:
+		if s.cfg.Enforcement.Audits("policy") {
+			s.deny(w, c, "policy", ledger.Event{Type: ledger.ApprovalRequired, Target: target, Fingerprint: fp})
+			break
+		}
 		id, approved := s.gov.RequestApproval(c.rc.RunID, target, fp)
 		if !approved {
 			s.record(c, ledger.Event{Type: ledger.ApprovalRequired, Target: target, Fingerprint: fp,
@@ -113,7 +119,7 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 		}
 	}
 
-	if v := s.guard(r.Context(), c, guardrails.ToolArgs, 0, target, func() string { return string(p.Arguments) }); v != nil {
+	if v := s.guard(r.Context(), w, c, guardrails.ToolArgs, 0, target, func() string { return string(p.Arguments) }); v != nil {
 		rpcError(w, req.ID, rpcGuardrailDenied, guardrailMessage(v), map[string]any{"check": v.Check})
 		return
 	}
@@ -190,7 +196,7 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 // toolResultDenied runs tool_result checks and, on a denial, answers with
 // a JSON-RPC error instead of the result. The tool has already run.
 func (s *Server) toolResultDenied(w http.ResponseWriter, r *http.Request, c *call, req rpcRequest, step int, target string, msg []byte) bool {
-	v := s.guard(r.Context(), c, guardrails.ToolResult, step, target, func() string { return guardrails.ToolResultText(msg) })
+	v := s.guard(r.Context(), w, c, guardrails.ToolResult, step, target, func() string { return guardrails.ToolResultText(msg) })
 	if v == nil {
 		return false
 	}
@@ -211,7 +217,8 @@ func (s *Server) mcpToolsList(w http.ResponseWriter, r *http.Request, c *call, s
 		s.record(c, ledger.Event{Type: ledger.ToolPinMismatch, Target: srv.Name + "/" + name,
 			Reason: st.String(), Detail: map[string]any{"seen": hash}})
 	}
-	filter := func(msg []byte) []byte { return filterTools(c.agent, srv.Name, s.pins[srv.Name], msg, mismatch) }
+	hide := hiding{policy: !s.cfg.Enforcement.Audits("policy"), pins: !s.cfg.Enforcement.Audits("tool_pinning")}
+	filter := func(msg []byte) []byte { return filterTools(c.agent, srv.Name, s.pins[srv.Name], hide, msg, mismatch) }
 	if isSSE(resp.Header.Get("Content-Type")) {
 		b = mapSSEData(b, filter)
 	} else {
@@ -368,7 +375,10 @@ func mapSSEData(b []byte, fn func([]byte) []byte) []byte {
 // does not match its pin, from a tools/list result. Every listed definition
 // is recorded in pins, and onMismatch is called for each untrusted one. It
 // fails open on unexpected shapes: tools/call is enforced regardless.
-func filterTools(a *config.Agent, server string, pins *toolpin.Set, msg []byte,
+// hiding says which reasons hide a tool; audit-only areas hide nothing.
+type hiding struct{ policy, pins bool }
+
+func filterTools(a *config.Agent, server string, pins *toolpin.Set, hide hiding, msg []byte,
 	onMismatch func(name, hash string, st toolpin.Status)) []byte {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(msg, &m) != nil || m["result"] == nil {
@@ -393,9 +403,11 @@ func filterTools(a *config.Agent, server string, pins *toolpin.Set, msg []byte,
 		}
 		if st := pins.Observe(name, hash); st != toolpin.Trusted {
 			onMismatch(name, hash, st)
-			continue
+			if hide.pins {
+				continue
+			}
 		}
-		if policy.Tool(a, server+"/"+name) != policy.Deny {
+		if !hide.policy || policy.Tool(a, server+"/"+name) != policy.Deny {
 			kept = append(kept, t)
 		}
 	}

@@ -38,8 +38,8 @@ func (s *Server) handleA2A(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusNotFound, "unknown_peer", "unknown A2A peer "+strconv.Quote(name))
 		return
 	}
-	if !policy.Peer(c.agent, name) {
-		s.record(c, ledger.Event{Type: ledger.PolicyDeny, Target: name, Reason: "a2a peer not allowed"})
+	if !policy.Peer(c.agent, name) &&
+		s.deny(w, c, "policy", ledger.Event{Type: ledger.PolicyDeny, Target: name, Reason: "a2a peer not allowed"}) {
 		httpError(w, http.StatusForbidden, "policy_denied", "agent "+c.agent.ID+" may not delegate to "+name)
 		return
 	}

@@ -23,6 +23,7 @@ import (
 	"agentgw/internal/gateway"
 	"agentgw/internal/governor"
 	"agentgw/internal/ledger"
+	"agentgw/internal/otlp"
 	"agentgw/internal/router"
 	"agentgw/internal/runctx"
 )
@@ -62,8 +63,16 @@ func run() error {
 			return fmt.Errorf("open ledger: %w", err)
 		}
 	}
+	if o := cfg.Ledger.OTLP; o != nil {
+		sink = ledger.Multi(sink, otlp.New(o, nil))
+		log.Info("exporting ledger over OTLP", "endpoint", o.Endpoint, "logs", o.LogsOn(), "traces", o.TracesOn())
+	}
 	led := ledger.New(sink)
-	defer led.Close()
+	defer func() {
+		if err := led.Close(); err != nil {
+			log.Warn("ledger close", "err", err)
+		}
+	}()
 
 	token := ""
 	if cfg.AdminTokenEnv != "" {
@@ -81,6 +90,7 @@ func run() error {
 	rt.Start(ctx, log)
 
 	gwServer := gateway.New(cfg, auth, gov, led, rt, log)
+	defer gwServer.Close()
 	gw := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           gwServer.Handler(),

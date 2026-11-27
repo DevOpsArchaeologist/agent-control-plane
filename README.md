@@ -93,6 +93,13 @@ make build
   it was given, so a task never switches models halfway.
 - Retries with backoff that honor `Retry-After`, and a response cache for
   identical requests. Cache hits still count toward loop detection.
+- Rate limits per minute for requests and tokens, per agent or per user,
+  with a token bucket. Budget alerts at chosen fractions of a run budget
+  or a quota, to the ledger and a webhook.
+- Audit-only mode: run beside an existing gateway and see what agentgw
+  would refuse, area by area, before turning enforcement on.
+- A built-in prompt-injection detector for prompts and tool results, and
+  export of the ledger to OpenTelemetry: logs for a SIEM and GenAI spans.
 - Human approval for chosen tools. The approval is single-use.
 - No double side effects: a retried call to a tool listed in
   `side_effect_tools` gets the stored result instead of running again.

@@ -8,6 +8,25 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Rate limits per minute: `rate_limits` with `requests_per_minute` and
+  `tokens_per_minute`, per agent or per user, as token buckets. Refusals
+  are HTTP 429 `rate_limited` with `Retry-After`, or JSON-RPC -32008;
+  event `rate_limit.exceeded`.
+- Audit-only mode: `enforcement.audit_only` lists `policy`,
+  `tool_pinning`, `quotas`, `rate_limits`, `guardrails` or `all`. Denials
+  in those areas are recorded with `audit_only: true` and reported in
+  `X-Agent-Would-Deny`; the call goes ahead and nothing is hidden from
+  `tools/list`.
+- Budget alerts: `alerts.thresholds` (fractions such as 0.5, 0.8, 1) for
+  run dollar and token budgets and every quota limit. Each crossing is a
+  `budget.alert` event and, with `alerts.webhook`, a JSON POST.
+- OTLP export: `ledger.otlp.endpoint` sends every ledger event as an OTLP
+  log record and every call as a span with OpenTelemetry GenAI attributes
+  (`gen_ai.operation.name`, `gen_ai.request.model`,
+  `gen_ai.usage.input_tokens`, `gen_ai.tool.name`, `gen_ai.agent.id`),
+  parented to the caller's `traceparent`.
+- Guardrail `detector: prompt_injection`, a built-in heuristic for common
+  injection phrasings in prompts and tool results.
 - Retries for models and services: `retry: {attempts, backoff,
   max_backoff, on_status}`. Exponential backoff, `Retry-After` honored,
   fails fast when the upstream asks for longer than `max_backoff`. Retries

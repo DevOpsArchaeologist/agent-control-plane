@@ -60,6 +60,72 @@ type Config struct {
 	Services      []Service    `yaml:"services"`
 	// Quotas limit usage per agent or per user over calendar windows.
 	Quotas []Quota `yaml:"quotas"`
+	// RateLimits cap requests and tokens per minute.
+	RateLimits []RateLimit `yaml:"rate_limits"`
+	// Enforcement can switch controls to audit-only.
+	Enforcement Enforcement `yaml:"enforcement"`
+	// Alerts report spending as it crosses fractions of a limit.
+	Alerts Alerts `yaml:"alerts"`
+}
+
+// AuditAreas are the controls that can run audit-only.
+var AuditAreas = []string{"policy", "tool_pinning", "quotas", "rate_limits", "guardrails"}
+
+// Enforcement chooses which controls only record what they would deny.
+type Enforcement struct {
+	// AuditOnly lists areas (policy, tool_pinning, quotas, rate_limits,
+	// guardrails) or "all". Their denials are recorded with
+	// audit_only: true and the call goes ahead. Run budgets and loop
+	// detection always enforce; loop detection has its own warn action.
+	AuditOnly []string `yaml:"audit_only"`
+}
+
+// Audits reports whether area runs audit-only.
+func (e Enforcement) Audits(area string) bool {
+	return slices.Contains(e.AuditOnly, "all") || slices.Contains(e.AuditOnly, area)
+}
+
+// Alerts emit a budget.alert ledger event, and optionally a webhook call,
+// when a run's dollar budget or a quota crosses a threshold.
+type Alerts struct {
+	// Thresholds are fractions of the limit, such as 0.5, 0.8 and 1.
+	Thresholds []float64     `yaml:"thresholds"`
+	Webhook    *AlertWebhook `yaml:"webhook"`
+}
+
+// AlertWebhook receives each alert as JSON.
+type AlertWebhook struct {
+	URL           string   `yaml:"url"`
+	AuthHeaderEnv string   `yaml:"auth_header_env"`
+	Timeout       Duration `yaml:"timeout"` // default 5s
+}
+
+// OTLP exports ledger events to an OpenTelemetry collector over OTLP/HTTP
+// with JSON encoding: every event as a log record, and every model, tool,
+// service and agent call as a span with GenAI attributes.
+type OTLP struct {
+	Endpoint      string   `yaml:"endpoint"`    // e.g. http://otel-collector:4318
+	HeadersEnv    string   `yaml:"headers_env"` // "k1=v1,k2=v2", as OTEL_EXPORTER_OTLP_HEADERS
+	Logs          *bool    `yaml:"logs"`        // default true
+	Traces        *bool    `yaml:"traces"`      // default true
+	FlushInterval Duration `yaml:"flush_interval"`
+	Timeout       Duration `yaml:"timeout"`
+}
+
+// LogsOn reports whether ledger events are exported as logs.
+func (o *OTLP) LogsOn() bool { return o != nil && (o.Logs == nil || *o.Logs) }
+
+// TracesOn reports whether calls are exported as spans.
+func (o *OTLP) TracesOn() bool { return o != nil && (o.Traces == nil || *o.Traces) }
+
+// RateLimit caps requests and tokens per minute for each agent or each end
+// user, with a token bucket that allows a minute's worth as a burst.
+type RateLimit struct {
+	Name              string   `yaml:"name"`
+	Scope             string   `yaml:"scope"`  // agent or user
+	Agents            []string `yaml:"agents"` // agent ID globs; empty means all agents
+	RequestsPerMinute int64    `yaml:"requests_per_minute"`
+	TokensPerMinute   int64    `yaml:"tokens_per_minute"`
 }
 
 // Quota limits requests, tokens or dollars per agent or per end user over a
@@ -170,6 +236,7 @@ type JWTIssuer struct {
 type LedgerConfig struct {
 	Path          string `yaml:"path"`
 	StorePayloads bool   `yaml:"store_payloads"`
+	OTLP          *OTLP  `yaml:"otlp"`
 }
 
 // Limits are per-run budgets. Zero means unlimited.
@@ -243,7 +310,9 @@ type GuardrailCheck struct {
 	Regex    string            `yaml:"regex"`
 	Contains []string          `yaml:"contains"` // case-insensitive phrases
 	Webhook  *GuardrailWebhook `yaml:"webhook"`
-	Action   string            `yaml:"action"` // deny (default) or log
+	// Detector names a built-in detector: prompt_injection.
+	Detector string `yaml:"detector"`
+	Action   string `yaml:"action"` // deny (default) or log
 }
 
 // GuardrailWebhook asks an external guardrail service, such as NVIDIA NeMo
@@ -457,6 +526,19 @@ func (c *Config) applyDefaults() {
 			}
 		}
 	}
+	slices.Sort(c.Alerts.Thresholds)
+	c.Alerts.Thresholds = slices.Compact(c.Alerts.Thresholds)
+	if w := c.Alerts.Webhook; w != nil && w.Timeout.Duration == 0 {
+		w.Timeout.Duration = 5 * time.Second
+	}
+	if o := c.Ledger.OTLP; o != nil {
+		if o.FlushInterval.Duration == 0 {
+			o.FlushInterval.Duration = 2 * time.Second
+		}
+		if o.Timeout.Duration == 0 {
+			o.Timeout.Duration = 10 * time.Second
+		}
+	}
 	for i := range c.Guardrails.Checks {
 		g := &c.Guardrails.Checks[i]
 		if g.Action == "" {
@@ -560,6 +642,9 @@ func (c *Config) validate() error {
 		return err
 	}
 	if err := c.validateGuardrails(); err != nil {
+		return err
+	}
+	if err := c.validateControls(); err != nil {
 		return err
 	}
 	for _, s := range c.MCPServers {
@@ -874,8 +959,11 @@ func (c *Config) validateGuardrails() error {
 				return fmt.Errorf("guardrail check %q: stage must be llm_input, llm_output, tool_args or tool_result, got %q", g.Name, st)
 			}
 		}
-		if g.Regex == "" && len(g.Contains) == 0 && g.Webhook == nil {
-			return fmt.Errorf("guardrail check %q: needs regex, contains or webhook", g.Name)
+		if g.Regex == "" && len(g.Contains) == 0 && g.Webhook == nil && g.Detector == "" {
+			return fmt.Errorf("guardrail check %q: needs regex, contains, detector or webhook", g.Name)
+		}
+		if g.Detector != "" && g.Detector != "prompt_injection" {
+			return fmt.Errorf("guardrail check %q: detector must be prompt_injection", g.Name)
 		}
 		if g.Regex != "" {
 			if _, err := regexp.Compile(g.Regex); err != nil {
@@ -893,6 +981,48 @@ func (c *Config) validateGuardrails() error {
 				return fmt.Errorf("guardrail check %q: webhook on_error must be deny or allow", g.Name)
 			}
 		}
+	}
+	return nil
+}
+
+func httpURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// validateControls checks rate limits, enforcement, alerts and export.
+func (c *Config) validateControls() error {
+	seen := map[string]bool{}
+	for _, r := range c.RateLimits {
+		switch {
+		case r.Name == "":
+			return fmt.Errorf("rate limit with empty name")
+		case seen[r.Name]:
+			return fmt.Errorf("duplicate rate limit %q", r.Name)
+		case r.Scope != "agent" && r.Scope != "user":
+			return fmt.Errorf("rate limit %q: scope must be agent or user", r.Name)
+		case r.RequestsPerMinute < 0 || r.TokensPerMinute < 0:
+			return fmt.Errorf("rate limit %q: limits must not be negative", r.Name)
+		case r.RequestsPerMinute == 0 && r.TokensPerMinute == 0:
+			return fmt.Errorf("rate limit %q: needs requests_per_minute or tokens_per_minute", r.Name)
+		}
+		seen[r.Name] = true
+	}
+	for _, a := range c.Enforcement.AuditOnly {
+		if a != "all" && !slices.Contains(AuditAreas, a) {
+			return fmt.Errorf("enforcement.audit_only must list all or %s, got %q", strings.Join(AuditAreas, ", "), a)
+		}
+	}
+	for _, t := range c.Alerts.Thresholds {
+		if t <= 0 || t > 1 {
+			return fmt.Errorf("alerts.thresholds must be above 0 and at most 1, got %v", t)
+		}
+	}
+	if w := c.Alerts.Webhook; w != nil && !httpURL(w.URL) {
+		return fmt.Errorf("alerts webhook url must be an http or https URL")
+	}
+	if o := c.Ledger.OTLP; o != nil && !httpURL(o.Endpoint) {
+		return fmt.Errorf("ledger.otlp.endpoint must be an http or https URL")
 	}
 	return nil
 }
