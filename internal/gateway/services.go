@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -65,6 +66,10 @@ func (s *Server) handleService(w http.ResponseWriter, r *http.Request) {
 	}
 	step, warn, err := s.gov.Begin(c.rc.RunID, governor.Service, fp)
 	if err != nil {
+		if errors.Is(err, governor.ErrStateUnavailable) {
+			httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
+			return
+		}
 		if s.halted(c, err, name) {
 			httpError(w, http.StatusTooManyRequests, "run_halted", err.Error())
 		} else {

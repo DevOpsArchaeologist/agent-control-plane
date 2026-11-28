@@ -6,7 +6,7 @@
 //
 // Run budgets cap one task. Quotas cap everything an agent, or a person,
 // does over time, the way LLM gateways meter keys and users. State is in
-// memory, like run state: a restart resets the current windows.
+// memory by default or shared through Redis when configured.
 package quota
 
 import (
@@ -17,6 +17,8 @@ import (
 
 	"agentgw/internal/config"
 	"agentgw/internal/policy"
+
+	"github.com/redis/go-redis/v9"
 )
 
 // Period is the length of a quota window.
@@ -118,10 +120,11 @@ type bucket struct {
 
 // Tracker counts usage against rules. It is safe for concurrent use.
 type Tracker struct {
-	rules []Rule
-	now   func() time.Time
-	mu    sync.Mutex
-	used  map[bucketKey]*bucket
+	rules  []Rule
+	now    func() time.Time
+	client redis.UniversalClient
+	mu     sync.Mutex
+	used   map[bucketKey]*bucket
 }
 
 // New builds a tracker. now is the clock; pass time.Now in production.
@@ -145,9 +148,16 @@ func (t *Tracker) key(i int, agent, user string, at time.Time) (bucketKey, time.
 // Check returns *Exceeded if any rule that applies to this agent and user
 // has used up a limit in the current window.
 func (t *Tracker) Check(agent, user string) error {
+	if t.client != nil {
+		return t.checkRedis(agent, user)
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
+	return t.checkLocked(agent, user, now)
+}
+
+func (t *Tracker) checkLocked(agent, user string, now time.Time) error {
 	for i, r := range t.rules {
 		k, end, ok := t.key(i, agent, user, now)
 		if !ok {
@@ -173,6 +183,81 @@ func (t *Tracker) Check(agent, user string) error {
 	return nil
 }
 
+// Reserve atomically records one request against all matching quota rules.
+// In audit-only mode it records requests even when a rule is already over
+// limit and returns the exceeded rule for logging.
+func (t *Tracker) Reserve(agent, user string, auditOnly bool) ([]Change, error) {
+	if t.client != nil {
+		return t.reserveRedis(agent, user, auditOnly)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	t.expireLocked(now)
+	exceeded := t.checkLocked(agent, user, now)
+	if exceeded != nil && !auditOnly {
+		return nil, exceeded
+	}
+	changes := t.addRequestsLocked(agent, user, now)
+	return changes, exceeded
+}
+
+func (t *Tracker) expireLocked(now time.Time) {
+	for k, b := range t.used {
+		if !now.Before(b.end) {
+			delete(t.used, k)
+		}
+	}
+}
+
+func (t *Tracker) addRequestsLocked(agent, user string, now time.Time) []Change {
+	var changes []Change
+	for i := range t.rules {
+		k, end, ok := t.key(i, agent, user, now)
+		if !ok {
+			continue
+		}
+		b := t.used[k]
+		if b == nil {
+			b = &bucket{end: end}
+			t.used[k] = b
+		}
+		before := b.used
+		b.used.Requests++
+		changes = append(changes, Change{Rule: t.rules[i], Key: k.key, Before: before, After: b.used})
+	}
+	return changes
+}
+
+// AddUsage records token and cost usage after the request completes. Request
+// counts are reserved before forwarding so replicas cannot admit in parallel.
+func (t *Tracker) AddUsage(agent, user string, tokens int64, costUSD float64) ([]Change, error) {
+	if t.client != nil {
+		return t.addUsageRedis(agent, user, tokens, costUSD)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	t.expireLocked(now)
+	var changes []Change
+	for i := range t.rules {
+		k, end, ok := t.key(i, agent, user, now)
+		if !ok {
+			continue
+		}
+		b := t.used[k]
+		if b == nil {
+			b = &bucket{end: end}
+			t.used[k] = b
+		}
+		before := b.used
+		b.used.Tokens += tokens
+		b.used.CostUSD += costUSD
+		changes = append(changes, Change{Rule: t.rules[i], Key: k.key, Before: before, After: b.used})
+	}
+	return changes, nil
+}
+
 // Change is one rule's usage before and after a request was added.
 type Change struct {
 	Rule          Rule
@@ -182,15 +267,14 @@ type Change struct {
 
 // Add records one completed request and what it used, and returns how
 // each matching rule's usage changed, for alerting.
-func (t *Tracker) Add(agent, user string, tokens int64, costUSD float64) []Change {
+func (t *Tracker) Add(agent, user string, tokens int64, costUSD float64) ([]Change, error) {
+	if t.client != nil {
+		return t.addRedis(agent, user, tokens, costUSD)
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
-	for k, b := range t.used {
-		if !now.Before(b.end) {
-			delete(t.used, k)
-		}
-	}
+	t.expireLocked(now)
 	var changes []Change
 	for i := range t.rules {
 		k, end, ok := t.key(i, agent, user, now)
@@ -208,11 +292,15 @@ func (t *Tracker) Add(agent, user string, tokens int64, costUSD float64) []Chang
 		b.used.CostUSD += costUSD
 		changes = append(changes, Change{Rule: t.rules[i], Key: k.key, Before: before, After: b.used})
 	}
-	return changes
+	return changes, nil
 }
 
 // Entries lists usage in the current windows, sorted by rule then key.
-func (t *Tracker) Entries() []Entry {
+// Entries lists current quota usage and returns backend errors.
+func (t *Tracker) Entries() ([]Entry, error) {
+	if t.client != nil {
+		return t.entriesRedis()
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
@@ -230,7 +318,7 @@ func (t *Tracker) Entries() []Entry {
 		}
 		return out[i].Key < out[j].Key
 	})
-	return out
+	return out, nil
 }
 
 // FromConfig builds a tracker from the configured quotas.

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -108,7 +109,15 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 			s.deny(w, c, "policy", ledger.Event{Type: ledger.ApprovalRequired, Target: target, Fingerprint: fp})
 			break
 		}
-		id, approved := s.gov.RequestApproval(c.rc.RunID, target, fp)
+		id, approved, err := s.gov.RequestApproval(c.rc.RunID, target, fp)
+		if err != nil {
+			if errors.Is(err, governor.ErrStateUnavailable) {
+				httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
+			} else {
+				rpcError(w, req.ID, -32603, err.Error(), nil)
+			}
+			return
+		}
 		if !approved {
 			s.record(c, ledger.Event{Type: ledger.ApprovalRequired, Target: target, Fingerprint: fp,
 				Detail: map[string]any{"approval_id": id}})
@@ -128,6 +137,10 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 	}
 	step, warn, err := s.gov.Begin(c.rc.RunID, governor.Tool, fp)
 	if err != nil {
+		if errors.Is(err, governor.ErrStateUnavailable) {
+			httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
+			return
+		}
 		if s.halted(c, err, target) {
 			rpcError(w, req.ID, rpcRunHalted, err.Error(), map[string]any{"run_id": c.rc.RunID})
 		} else {
@@ -143,7 +156,12 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 
 	sideEffect := policy.Match(srv.SideEffectTools, p.Name)
 	if sideEffect {
-		if cachedMsg, _, ok := s.gov.Cached(c.rc.RunID, fp); ok {
+		cachedMsg, _, ok, err := s.gov.Cached(c.rc.RunID, fp)
+		if err != nil {
+			httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
+			return
+		}
+		if ok {
 			if s.toolResultDenied(w, r, c, req, step, target, cachedMsg) {
 				s.complete(c, governor.Usage{}, true)
 				return
@@ -172,7 +190,10 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 	msg := rpcResponse(resp.Header.Get("Content-Type"), b, req.ID)
 	failed := resp.StatusCode >= 400 || toolFailed(msg)
 	if sideEffect && !failed && msg != nil {
-		s.gov.Remember(c.rc.RunID, fp, msg, "application/json")
+		if err := s.gov.Remember(c.rc.RunID, fp, msg, "application/json"); err != nil {
+			s.log.Error("persist MCP side-effect replay result", "err", err, "run_id", c.rc.RunID, "target", target)
+			w.Header().Set(HeaderDedup, "write_failed")
+		}
 	}
 	if s.toolResultDenied(w, r, c, req, step, target, msg) {
 		s.record(c, ledger.Event{Type: ledger.ToolCall, Step: step, Target: target, Fingerprint: fp,

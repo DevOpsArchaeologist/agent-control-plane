@@ -10,8 +10,8 @@ image:
 
 imagePullSecrets: []
 
-# Run state is held in memory, so one replica is supported until shared run
-# state ships. See the "Known limits" section of the project README.
+# More than one replica requires config.state.redis.url_env and an
+# environment variable supplied from a Kubernetes Secret.
 replicaCount: 1
 
 serviceAccount:

@@ -237,7 +237,10 @@ func TestChatRecordsCostAndRun(t *testing.T) {
 	if len(ev) != 1 || ev[0].TokensIn != 1000 || ev[0].CostUSD != 0.002 {
 		t.Fatalf("ledger: %+v", ev)
 	}
-	snap, _ := h.gov.Snapshot(run)
+	snap, _, err := h.gov.Snapshot(run)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if snap.CostUSD != 0.002 || snap.Steps != 1 {
 		t.Fatalf("snapshot: %+v", snap)
 	}

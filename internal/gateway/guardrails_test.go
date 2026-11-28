@@ -67,7 +67,7 @@ func TestModelOutputBlocked(t *testing.T) {
 	if resp.StatusCode != http.StatusBadRequest || errType(b) != "guardrail_denied" || strings.Contains(string(b), "42") {
 		t.Fatalf("output must be withheld: %d %s", resp.StatusCode, b)
 	}
-	if snap, _ := h.gov.Snapshot("g3"); snap.CostUSD == 0 {
+	if snap, ok, err := h.gov.Snapshot("g3"); err != nil || !ok || snap.CostUSD == 0 {
 		t.Fatal("the model call must still be charged")
 	}
 }

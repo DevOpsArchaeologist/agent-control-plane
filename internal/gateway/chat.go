@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -116,6 +117,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	fp := governor.Fingerprint("llm", name, req["messages"], req["tools"])
 	step, warn, err := s.gov.Begin(c.rc.RunID, governor.LLM, fp)
 	if err != nil {
+		if errors.Is(err, governor.ErrStateUnavailable) {
+			httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
+			return
+		}
 		if s.halted(c, err, name) {
 			httpError(w, http.StatusTooManyRequests, "run_halted", err.Error())
 		} else {
@@ -339,9 +344,16 @@ func (cc *chatCall) detail(served string, retries int, cacheHit bool) map[string
 // was crossed.
 func (s *Server) complete(c *call, u governor.Usage, failed bool) {
 	tokens := u.TokensIn + u.TokensOut
-	changes := s.quotas.Add(c.rc.AgentID, c.rc.UserID, tokens, u.CostUSD)
+	changes, err := s.quotas.AddUsage(c.rc.AgentID, c.rc.UserID, tokens, u.CostUSD)
+	if err != nil {
+		s.log.Error("record quota usage", "err", err, "run_id", c.rc.RunID)
+	}
 	s.limits.Add(c.rc.AgentID, c.rc.UserID, tokens)
-	if reason := s.gov.Complete(c.rc.RunID, u, failed); reason != "" {
+	reason, err := s.gov.Complete(c.rc.RunID, u, failed)
+	if err != nil {
+		s.log.Error("complete run usage", "err", err, "run_id", c.rc.RunID)
+	}
+	if reason != "" {
 		s.record(c, ledger.Event{Type: ledger.GovernorHalt, Reason: reason})
 	}
 	s.alert(c, u, changes)

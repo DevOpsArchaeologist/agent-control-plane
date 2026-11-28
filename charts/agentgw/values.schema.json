@@ -5,10 +5,9 @@
   "required": ["image", "config", "replicaCount"],
   "properties": {
     "replicaCount": {
-      "description": "Must be 1: run state is held in memory until shared run state ships.",
+      "description": "Use Redis shared state when running multiple replicas.",
       "type": "integer",
-      "minimum": 1,
-      "maximum": 1
+      "minimum": 1
     },
     "image": {
       "type": "object",
@@ -85,5 +84,33 @@
     "topologySpreadConstraints": { "type": "array" },
     "priorityClassName": { "type": "string" },
     "terminationGracePeriodSeconds": { "type": "integer", "minimum": 0 }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "replicaCount": { "minimum": 2 } },
+        "required": ["replicaCount"]
+      },
+      "then": {
+        "properties": {
+          "config": {
+            "required": ["state"],
+            "properties": {
+              "state": {
+                "required": ["redis"],
+                "properties": {
+                  "redis": {
+                    "required": ["url_env"],
+                    "properties": {
+                      "url_env": { "type": "string", "minLength": 1 }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

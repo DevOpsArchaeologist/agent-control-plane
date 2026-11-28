@@ -1,5 +1,6 @@
-{{- if gt (int .Values.replicaCount) 1 }}
-{{- fail "replicaCount must be 1: run state is held in memory until shared run state ships" }}
+{{- $redisEnv := dig "state" "redis" "url_env" "" .Values.config }}
+{{- if and (gt (int .Values.replicaCount) 1) (empty $redisEnv) }}
+{{- fail "replicaCount above 1 requires config.state.redis.url_env for shared run and quota state" }}
 {{- end }}
 apiVersion: apps/v1
 kind: Deployment
@@ -9,9 +10,15 @@ metadata:
     {{- include "agentgw.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
-  # Run state is held in memory, so never run an old and a new pod together.
   strategy:
+    {{- if $redisEnv }}
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+    {{- else }}
     type: Recreate
+    {{- end }}
   selector:
     matchLabels:
       {{- include "agentgw.selectorLabels" . | nindent 6 }}

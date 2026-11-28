@@ -131,9 +131,15 @@ including where agentgw is behind.
 
 These matter before you run it in production:
 
-- One replica. Run state is in memory, so a restart resets live budgets
-  (the ledger survives). Shared state in Redis is the next major piece of
-  work.
+- One replica by default. Configure `state.redis.url_env` and supply the
+  Redis URL through the environment to share run budgets, approvals,
+  side-effect replay state and quota usage across replicas. Use TLS, access
+  controls and persistence for production Redis; availability and failover
+  guarantees depend on that deployment. Request quota reservations are shared
+  atomically; token and cost usage is recorded after completion, so concurrent
+  in-flight calls can exceed those quota dimensions. Rate limits remain
+  per-replica. Without Redis, run state is in memory and restarts reset live
+  budgets.
 - A budget can be exceeded by one call, because a model's cost is known
   only after it answers.
 - agentgw calls tools with its own credentials. Calling them as the end

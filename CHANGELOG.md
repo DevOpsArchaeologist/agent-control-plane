@@ -8,6 +8,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Optional Redis-backed shared run state, approvals, side-effect replay and
+  quotas for multi-replica deployments. Request quota reservations are atomic
+  across replicas; token and cost usage is recorded after completion.
 - Rate limits per minute: `rate_limits` with `requests_per_minute` and
   `tokens_per_minute`, per agent or per user, as token buckets. Refusals
   are HTTP 429 `rate_limited` with `Retry-After`, or JSON-RPC -32008;

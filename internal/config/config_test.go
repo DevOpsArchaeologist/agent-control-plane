@@ -41,11 +41,12 @@ models:
 
 func TestValidation(t *testing.T) {
 	cases := map[string]string{
-		"api_key_env required": `agents: [{id: a}]`,
-		"needs backends":       `{auth: {mode: header}, models: [{name: m}]}`,
-		"not a configured":     `{auth: {mode: header}, models: [{name: m, backends: [x], fallback: nope}]}`,
-		"duplicate agent":      `{auth: {mode: header}, agents: [{id: a}, {id: a}]}`,
-		"invalid duration":     `{auth: {mode: header}, run_idle_ttl: soon}`,
+		"api_key_env required":          `agents: [{id: a}]`,
+		"needs backends":                `{auth: {mode: header}, models: [{name: m}]}`,
+		"not a configured":              `{auth: {mode: header}, models: [{name: m, backends: [x], fallback: nope}]}`,
+		"duplicate agent":               `{auth: {mode: header}, agents: [{id: a}, {id: a}]}`,
+		"invalid duration":              `{auth: {mode: header}, run_idle_ttl: soon}`,
+		"run_idle_ttl must be positive": `{auth: {mode: header}, run_idle_ttl: -1m}`,
 	}
 	for want, y := range cases {
 		if _, err := Parse([]byte(y)); err == nil || !strings.Contains(err.Error(), want) {
@@ -416,9 +417,23 @@ func TestEnterpriseControlsValidation(t *testing.T) {
 		"ledger.otlp.endpoint must be":                `ledger: {otlp: {endpoint: "otel:4318"}}`,
 		"detector must be prompt_injection":           `guardrails: {checks: [{name: a, stages: [llm_input], detector: magic}]}`,
 	}
+
 	for want, y := range cases {
 		if _, err := Parse([]byte("{auth: {mode: header}, " + y + "}")); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: got %v", want, err)
 		}
+	}
+}
+
+func TestRedisStateConfigRequiresURLFromEnvironment(t *testing.T) {
+	cfg, err := Parse([]byte("auth: {mode: header}\nstate:\n  redis:\n    url_env: AGENTGW_REDIS_URL\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.State.Redis == nil || cfg.State.Redis.URLEnv != "AGENTGW_REDIS_URL" {
+		t.Fatalf("Redis configuration not loaded: %+v", cfg.State)
+	}
+	if _, err := Parse([]byte("auth: {mode: header}\nstate:\n  redis: {}\n")); err == nil {
+		t.Fatal("Redis configuration without url_env must be rejected")
 	}
 }

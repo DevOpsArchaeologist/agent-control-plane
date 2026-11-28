@@ -13,6 +13,23 @@ helm install agentgw oci://ghcr.io/devopsarchaeologist/charts/agentgw -n agentgw
 
 Start from [`examples/eks-values.yaml`](../../examples/eks-values.yaml).
 Rendering fails with instructions if no token issuer is configured.
+For multiple replicas, configure Redis shared state and provide its URL
+through a Kubernetes Secret:
+
+```yaml
+replicaCount: 3
+config:
+  state:
+    redis:
+      url_env: AGENTGW_REDIS_URL
+envFrom:
+  - secretRef:
+      name: agentgw-state
+```
+
+The secret's `AGENTGW_REDIS_URL` value should use `rediss://` for TLS, for
+example `rediss://user:password@redis.example:6379/0`. Run Redis with
+appropriate access controls, persistence, and encryption at rest.
 
 ## How agents connect
 
@@ -31,13 +48,16 @@ pod-spec snippet. Each agent is listed in `config.agents` with
 | `metrics.enabled` / `metrics.serviceMonitor.enabled` | `true` / `false` | Unauthenticated, read-only `/metrics` on port 9091; optional Prometheus Operator ServiceMonitor. |
 | `networkPolicy.enabled` | `false` | Admits only `allowedNamespaces` (default: the release namespace). |
 | `image.digest` | `""` | Pin the image by digest in production. |
-| `replicaCount` | `1` | Must be 1 until shared run state ships. |
+| `replicaCount` | `1` | More than one requires `config.state.redis.url_env`. |
 
 ## Security defaults
 
 Non-root (UID 65532), read-only root filesystem, all capabilities dropped,
 `RuntimeDefault` seccomp, no service-account token mounted, and the pod
-restarts when its configuration changes.
+restarts when its configuration changes. With Redis configured, run budgets,
+delegation, approvals, side-effect replay results, and quota usage are shared
+across replicas. Redis availability is required for readiness and governed
+requests.
 
 ## Development
 
