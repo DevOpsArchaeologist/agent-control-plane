@@ -116,7 +116,7 @@ func TestSummarizeReplacesOldTurnsWithASummary(t *testing.T) {
 	if len(ev) != 1 || ev[0].CostUSD <= 0 || ev[0].Target != "lightning" {
 		t.Fatalf("summary ledger event: %+v", ev)
 	}
-	if snap, _ := h.gov.Snapshot("r1"); snap.CostUSD <= ev[0].CostUSD {
+	if snap, ok, err := h.gov.Snapshot("r1"); err != nil || !ok || snap.CostUSD <= ev[0].CostUSD {
 		t.Fatalf("run cost %v must include the summary and the call", snap.CostUSD)
 	}
 }

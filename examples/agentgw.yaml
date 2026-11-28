@@ -5,6 +5,12 @@ listen: ":8080"
 admin_listen: "127.0.0.1:9090"   # non-loopback requires admin_token_env
 admin_token_env: AGENTGW_ADMIN_TOKEN
 
+# Optional shared state for multiple replicas. Supply the Redis URL through
+# AGENTGW_REDIS_URL; use rediss:// and store the URL in a secret.
+# state:
+#   redis:
+#     url_env: AGENTGW_REDIS_URL
+
 auth:
   mode: api_key        # agents send "Authorization: Bearer <key>"
 

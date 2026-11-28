@@ -48,6 +48,7 @@ type Config struct {
 	MetricsListen string       `yaml:"metrics_listen"`
 	Auth          AuthConfig   `yaml:"auth"`
 	UserAuth      UserAuth     `yaml:"user_auth"`
+	State         StateConfig  `yaml:"state"`
 	Ledger        LedgerConfig `yaml:"ledger"`
 	Defaults      Limits       `yaml:"defaults"`
 	Loop          LoopConfig   `yaml:"loop_detection"`
@@ -66,6 +67,16 @@ type Config struct {
 	Enforcement Enforcement `yaml:"enforcement"`
 	// Alerts report spending as it crosses fractions of a limit.
 	Alerts Alerts `yaml:"alerts"`
+}
+
+// StateConfig selects shared state backends for horizontally scaled gateways.
+type StateConfig struct {
+	Redis *RedisState `yaml:"redis"`
+}
+
+// RedisState configures Redis shared run and quota state.
+type RedisState struct {
+	URLEnv string `yaml:"url_env"`
 }
 
 // AuditAreas are the controls that can run audit-only.
@@ -566,6 +577,12 @@ func (c *Config) applyDefaults() {
 func (c *Config) validate() error {
 	if err := c.validateAuth(); err != nil {
 		return err
+	}
+	if c.RunIdleTTL.Duration <= 0 {
+		return fmt.Errorf("run_idle_ttl must be positive")
+	}
+	if c.State.Redis != nil && c.State.Redis.URLEnv == "" {
+		return fmt.Errorf("state.redis.url_env is required when Redis state is configured")
 	}
 	if c.Loop.Action != "halt" && c.Loop.Action != "warn" {
 		return fmt.Errorf("loop_detection.action must be halt or warn, got %q", c.Loop.Action)

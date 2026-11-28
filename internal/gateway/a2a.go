@@ -6,6 +6,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -62,7 +63,19 @@ func (s *Server) handleA2A(w http.ResponseWriter, r *http.Request) {
 	step := 0
 	fp := ""
 	if governed {
-		if lim := s.gov.Limits(c.rc.RunID); lim.MaxDelegationDepth > 0 && depth > lim.MaxDelegationDepth {
+		if s.overQuota(w, c, name, rpcID(req.ID)) {
+			return
+		}
+		lim, err := s.gov.Limits(c.rc.RunID)
+		if errors.Is(err, governor.ErrStateUnavailable) {
+			httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
+			return
+		}
+		if err != nil {
+			rpcError(w, req.ID, -32603, err.Error(), nil)
+			return
+		}
+		if lim.MaxDelegationDepth > 0 && depth > lim.MaxDelegationDepth {
 			s.record(c, ledger.Event{Type: ledger.PolicyDeny, Target: name, Reason: "delegation depth limit",
 				Detail: map[string]any{"depth": depth, "max": lim.MaxDelegationDepth}})
 			rpcError(w, req.ID, rpcPolicyDenied, "delegation depth limit exceeded", map[string]any{"depth": depth})
@@ -70,9 +83,12 @@ func (s *Server) handleA2A(w http.ResponseWriter, r *http.Request) {
 		}
 		fp = governor.Fingerprint("a2a", name, req.Method, req.Params)
 		var warn string
-		var err error
 		step, warn, err = s.gov.Begin(c.rc.RunID, governor.A2A, fp)
 		if err != nil {
+			if errors.Is(err, governor.ErrStateUnavailable) {
+				httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
+				return
+			}
 			if s.halted(c, err, name) {
 				rpcError(w, req.ID, rpcRunHalted, err.Error(), map[string]any{"run_id": c.rc.RunID})
 			} else {
@@ -85,7 +101,14 @@ func (s *Server) handleA2A(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(HeaderWarning, warn)
 			s.record(c, ledger.Event{Type: ledger.LoopWarn, Step: step, Target: name, Reason: warn})
 		}
-		s.gov.Delegate(c.rc.RunID, name, depth)
+		if err := s.gov.Delegate(c.rc.RunID, name, depth); err != nil {
+			if errors.Is(err, governor.ErrStateUnavailable) {
+				httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
+			} else {
+				rpcError(w, req.ID, -32603, err.Error(), nil)
+			}
+			return
+		}
 	}
 
 	// Host and scheme come from operator config. The client controls only

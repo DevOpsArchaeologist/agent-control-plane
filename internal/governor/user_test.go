@@ -26,7 +26,9 @@ func TestPropertyRunBelongsToOneUser(t *testing.T) {
 		if err != nil || e.UserID != owner {
 			t.Fatalf("first call: entry %+v err %v", e, err)
 		}
-		g.Delegate("r", "b", 1)
+		if err := g.Delegate("r", "b", 1); err != nil {
+			t.Fatal(err)
+		}
 		for i, n := 0, rapid.IntRange(1, 20).Draw(t, "calls"); i < n; i++ {
 			agent := rapid.SampledFrom([]string{"a", "b"}).Draw(t, "agent")
 			user := rapid.SampledFrom(users).Draw(t, "user")
@@ -42,7 +44,7 @@ func TestPropertyRunBelongsToOneUser(t *testing.T) {
 				t.Fatalf("call by %s as %q (verified=%v): entry %+v err %v, want user %q", agent, user, verified, e, err, owner)
 			}
 		}
-		if s, _ := g.Snapshot("r"); s.UserID != owner {
+		if s, ok, err := g.Snapshot("r"); err != nil || !ok || s.UserID != owner {
 			t.Fatalf("run user changed to %q, want %q", s.UserID, owner)
 		}
 	})
@@ -50,18 +52,21 @@ func TestPropertyRunBelongsToOneUser(t *testing.T) {
 
 func TestMemberIsReadOnly(t *testing.T) {
 	g := New(testCfg(t, base))
-	if _, ok := g.Member("r1", "a"); ok {
+	if _, ok, err := g.Member("r1", "a"); err != nil || ok {
 		t.Fatal("unknown run reported as member")
 	}
-	if len(g.List()) != 0 {
+	runs, err := g.List()
+	if err != nil || len(runs) != 0 {
 		t.Fatal("Member must not create runs")
 	}
 	_, _ = g.Enter(runctx.Context{RunID: "r1", AgentID: "a", UserID: "alice", UserVerified: true})
-	g.Delegate("r1", "b", 1)
-	if e, ok := g.Member("r1", "b"); !ok || e.Depth != 1 || e.UserID != "alice" {
+	if err := g.Delegate("r1", "b", 1); err != nil {
+		t.Fatal(err)
+	}
+	if e, ok, err := g.Member("r1", "b"); err != nil || !ok || e.Depth != 1 || e.UserID != "alice" {
 		t.Fatalf("member b: %+v %v", e, ok)
 	}
-	if _, ok := g.Member("r1", "c"); ok {
+	if _, ok, err := g.Member("r1", "c"); err != nil || ok {
 		t.Fatal("non-member reported as member")
 	}
 }

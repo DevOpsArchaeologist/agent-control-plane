@@ -33,6 +33,8 @@ import (
 	"agentgw/internal/router"
 	"agentgw/internal/runctx"
 	"agentgw/internal/toolpin"
+
+	"github.com/redis/go-redis/v9"
 )
 
 const (
@@ -43,8 +45,8 @@ const (
 	HeaderStep = "X-Agent-Step"
 	// HeaderWarning carries a loop warning when loop_detection.action=warn.
 	HeaderWarning = "X-Agent-Warning"
-	// HeaderDedup is set to "hit" when a side-effecting tool call was
-	// answered from the run's idempotency cache.
+	// HeaderDedup reports a "hit" from the idempotency cache or a failed
+	// write of the replay result after a side effect completed.
 	HeaderDedup = "X-Agent-Dedup"
 	// HeaderCache is "hit" or "miss" on models with a response cache.
 	HeaderCache = "X-Agent-Cache"
@@ -86,6 +88,17 @@ type Server struct {
 // New wires a gateway server.
 func New(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
 	led *ledger.Ledger, rt *router.Router, log *slog.Logger) *Server {
+	return newServer(cfg, auth, gov, led, rt, log, quota.FromConfig(cfg.Quotas, time.Now))
+}
+
+// NewWithRedis builds a gateway whose quota usage is shared through Redis.
+func NewWithRedis(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
+	led *ledger.Ledger, rt *router.Router, log *slog.Logger, client redis.UniversalClient) *Server {
+	return newServer(cfg, auth, gov, led, rt, log, quota.FromConfigRedis(cfg.Quotas, time.Now, client))
+}
+
+func newServer(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
+	led *ledger.Ledger, rt *router.Router, log *slog.Logger, quotas *quota.Tracker) *Server {
 	s := &Server{
 		cfg: cfg, auth: auth, gov: gov, led: led, rt: rt, log: log,
 		client: &http.Client{Transport: &http.Transport{
@@ -95,7 +108,7 @@ func New(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
 		}},
 		mcp:    map[string]config.MCPServer{},
 		pins:   toolpin.FromConfig(cfg.MCPServers),
-		quotas: quota.FromConfig(cfg.Quotas, time.Now),
+		quotas: quotas,
 		peers:  map[string]config.A2APeer{},
 		caches: map[string]*cache.Cache{},
 		sleep:  sleepCtx,
@@ -142,6 +155,10 @@ func (s *Server) Handler() http.Handler {
 // handleReady reports whether the gateway can verify credentials, so
 // Kubernetes only routes traffic to replicas that can serve it.
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	if err := s.gov.Ready(r.Context()); err != nil {
+		httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
+		return
+	}
 	if err := s.auth.Ready(r.Context()); err != nil {
 		httpError(w, http.StatusServiceUnavailable, "not_ready", "agent identity: "+err.Error())
 		return
@@ -190,6 +207,10 @@ func (s *Server) identify(w http.ResponseWriter, r *http.Request) *call {
 	c := &call{rc: rc, agent: agent}
 	entry, err := s.gov.Enter(rc)
 	if err != nil {
+		if errors.Is(err, governor.ErrStateUnavailable) {
+			httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
+			return nil
+		}
 		s.record(c, ledger.Event{Type: ledger.PolicyDeny, Reason: err.Error()})
 		httpError(w, http.StatusForbidden, "run_access_denied", err.Error())
 		return nil
@@ -209,7 +230,12 @@ func (s *Server) verifyUser(w http.ResponseWriter, r *http.Request, rc *runctx.C
 		if !s.cfg.UserAuth.Required {
 			return true
 		}
-		if e, ok := s.gov.Member(rc.RunID, rc.AgentID); ok && e.Depth > 0 && e.UserID != "" {
+		e, ok, err := s.gov.Member(rc.RunID, rc.AgentID)
+		if errors.Is(err, governor.ErrStateUnavailable) {
+			httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
+			return false
+		}
+		if err == nil && ok && e.Depth > 0 && e.UserID != "" {
 			return true
 		}
 		httpError(w, http.StatusUnauthorized, "user_token_required", "a user token is required in "+s.cfg.UserAuth.Header)
@@ -382,21 +408,30 @@ func (s *Server) Quotas() *quota.Tracker { return s.quotas }
 // and writes an HTTP 429, or a JSON-RPC error when rpcID is not nil, and
 // returns true.
 func (s *Server) overQuota(w http.ResponseWriter, c *call, target string, rpcID json.RawMessage) bool {
-	var ex *quota.Exceeded
-	if errors.As(s.quotas.Check(c.rc.AgentID, c.rc.UserID), &ex) {
-		detail := map[string]any{"quota": ex.Rule, "reset_at": ex.ResetAt}
-		if s.deny(w, c, "quotas", ledger.Event{Type: ledger.QuotaExceeded, Target: target, Reason: ex.Error(), Detail: detail}) {
-			retry := max(int(time.Until(ex.ResetAt).Seconds())+1, 1)
-			refuse(w, rpcID, rpcQuotaExceeded, "quota_exceeded", ex.Error(), detail, retry)
-			return true
-		}
-	}
 	var lim *ratelimit.Limited
 	if errors.As(s.limits.Allow(c.rc.AgentID, c.rc.UserID), &lim) {
 		detail := map[string]any{"rate_limit": lim.Rule, "kind": lim.Kind, "retry_after_ms": lim.RetryAfter.Milliseconds()}
 		if s.deny(w, c, "rate_limits", ledger.Event{Type: ledger.RateLimited, Target: target, Reason: lim.Error(), Detail: detail}) {
 			retry := max(int(math.Ceil(lim.RetryAfter.Seconds())), 1)
 			refuse(w, rpcID, rpcRateLimited, "rate_limited", lim.Error(), detail, retry)
+			return true
+		}
+	}
+	changes, quotaErr := s.quotas.Reserve(c.rc.AgentID, c.rc.UserID, s.cfg.Enforcement.Audits("quotas"))
+	var ex *quota.Exceeded
+	if quotaErr != nil && !errors.As(quotaErr, &ex) {
+		s.log.Error("reserve quota usage", "err", quotaErr, "run_id", c.rc.RunID)
+		httpError(w, http.StatusServiceUnavailable, "state_unavailable", "quota state cannot be accessed")
+		return true
+	}
+	if len(changes) > 0 {
+		s.alert(c, governor.Usage{}, changes)
+	}
+	if ex != nil {
+		detail := map[string]any{"quota": ex.Rule, "reset_at": ex.ResetAt}
+		if s.deny(w, c, "quotas", ledger.Event{Type: ledger.QuotaExceeded, Target: target, Reason: ex.Error(), Detail: detail}) {
+			retry := max(int(time.Until(ex.ResetAt).Seconds())+1, 1)
+			refuse(w, rpcID, rpcQuotaExceeded, "quota_exceeded", ex.Error(), detail, retry)
 			return true
 		}
 	}

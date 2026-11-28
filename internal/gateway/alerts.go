@@ -26,7 +26,7 @@ func (s *Server) alert(c *call, u governor.Usage, changes []quota.Change) {
 				Threshold: t, Used: after, Limit: limit})
 		}
 	}
-	if snap, ok := s.gov.Snapshot(c.rc.RunID); ok {
+	if snap, ok, err := s.gov.Snapshot(c.rc.RunID); err == nil && ok {
 		tokens := float64(snap.TokensIn + snap.TokensOut)
 		add(alert.KindRun, "max_cost_usd", c.rc.RunID, "cost_usd", snap.CostUSD-u.CostUSD, snap.CostUSD, snap.Limits.MaxCostUSD)
 		add(alert.KindRun, "max_tokens", c.rc.RunID, "tokens", tokens-float64(u.TokensIn+u.TokensOut), tokens, float64(snap.Limits.MaxTokens))
@@ -43,6 +43,8 @@ func (s *Server) alert(c *call, u governor.Usage, changes []quota.Change) {
 			"kind": a.Kind, "name": a.Name, "key": a.Key, "dimension": a.Dimension,
 			"threshold": a.Threshold, "used": a.Used, "limit": a.Limit,
 		}})
-		s.notifier.Send(a)
+		if s.notifier != nil {
+			s.notifier.Send(a)
+		}
 	}
 }

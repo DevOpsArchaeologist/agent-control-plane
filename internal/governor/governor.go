@@ -5,18 +5,22 @@
 // duration and delegation-depth budgets, runaway-loop detection, human
 // approval gates and idempotent replay of side-effecting tool calls.
 //
-// State is in memory. A gateway restart forgets live runs (budgets restart);
-// the ledger keeps the durable record.
+// State is in memory by default, or shared through Redis when configured.
+// The append-only ledger remains a separate persistence mechanism.
 package governor
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"sort"
-	"sync"
 	"time"
 
 	"agentgw/internal/config"
 	"agentgw/internal/runctx"
+
+	"github.com/redis/go-redis/v9"
 )
 
 // Kind classifies a governed call.
@@ -47,7 +51,9 @@ var (
 	ErrUnknownRun = errors.New("unknown run")
 	// ErrUserMismatch is returned when a verified user tries to use a run
 	// that belongs to someone else.
-	ErrUserMismatch = errors.New("run belongs to a different user")
+	ErrUserMismatch     = errors.New("run belongs to a different user")
+	ErrUnknownApproval  = errors.New("unknown approval")
+	ErrStateUnavailable = errors.New("shared run state unavailable")
 )
 
 // Entry is a caller's standing in a run.
@@ -117,15 +123,89 @@ const maxDedupEntries = 256
 
 // Governor tracks live runs.
 type Governor struct {
-	cfg  *config.Config
-	now  func() time.Time
-	mu   sync.Mutex
-	runs map[string]*run
+	cfg   *config.Config
+	now   func() time.Time
+	store stateStore
+	log   *slog.Logger
 }
 
 // New creates a governor.
 func New(cfg *config.Config) *Governor {
-	return &Governor{cfg: cfg, now: time.Now, runs: map[string]*run{}}
+	return newGovernor(cfg, newMemoryStore(), slog.Default())
+}
+
+// NewRedis creates a governor whose live runs are shared through Redis.
+func NewRedis(cfg *config.Config, client redis.UniversalClient, log *slog.Logger) *Governor {
+	return newGovernor(cfg, newRedisStore(client, cfg.RunIdleTTL.Duration), log)
+}
+
+func newGovernor(cfg *config.Config, store stateStore, log *slog.Logger) *Governor {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Governor{cfg: cfg, now: time.Now, store: store, log: log}
+}
+
+func (g *Governor) context() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 3*time.Second)
+}
+
+func (g *Governor) update(id string, fn func(*run) (*run, error)) error {
+	ctx, cancel := g.context()
+	defer cancel()
+	err := g.store.Update(ctx, id, fn)
+	if isOperationError(err) {
+		g.report(err)
+		return fmt.Errorf("%w: %w", ErrStateUnavailable, err)
+	}
+	return err
+}
+
+func (g *Governor) get(id string) (*run, bool, error) {
+	ctx, cancel := g.context()
+	defer cancel()
+	r, ok, err := g.store.Get(ctx, id)
+	if err != nil {
+		g.report(err)
+		err = fmt.Errorf("%w: %w", ErrStateUnavailable, err)
+	}
+	return r, ok, err
+}
+
+func (g *Governor) list() ([]*run, error) {
+	ctx, cancel := g.context()
+	defer cancel()
+	runs, err := g.store.List(ctx)
+	if err != nil {
+		g.report(err)
+		err = fmt.Errorf("%w: %w", ErrStateUnavailable, err)
+	}
+	return runs, err
+}
+
+func isOperationError(err error) bool {
+	if err == nil || errors.Is(err, ErrNotMember) || errors.Is(err, ErrDepth) ||
+		errors.Is(err, ErrUnknownRun) || errors.Is(err, ErrUserMismatch) ||
+		errors.Is(err, ErrUnknownApproval) {
+		return false
+	}
+	var halted *HaltError
+	return !errors.As(err, &halted)
+}
+
+func (g *Governor) report(err error) {
+	if err != nil {
+		g.log.Error("run state store operation failed", "err", err)
+	}
+}
+
+// Ready reports whether shared run state can be accessed.
+func (g *Governor) Ready(ctx context.Context) error {
+	if err := g.store.Ready(ctx); err != nil {
+		g.report(err)
+		return fmt.Errorf("%w: %w", ErrStateUnavailable, err)
+	}
+	return nil
 }
 
 // Enter registers a request against its run, creating the run on first
@@ -133,284 +213,310 @@ func New(cfg *config.Config) *Governor {
 // the root nor a delegated peer, and returns the caller's delegation depth
 // as tracked by the gateway (agent-supplied depth headers are not trusted).
 func (g *Governor) Enter(rc runctx.Context) (Entry, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	now := g.now()
-	r, ok := g.runs[rc.RunID]
-	if !ok {
-		r = &run{
-			id: rc.RunID, root: rc.AgentID, user: rc.UserID,
-			limits:    g.cfg.LimitsFor(rc.AgentID),
-			members:   map[string]int{rc.AgentID: 0},
-			started:   now,
-			approvals: map[string]*Approval{},
-			dedup:     map[string]cached{},
+	var entry Entry
+	err := g.update(rc.RunID, func(r *run) (*run, error) {
+		entry = Entry{}
+		if r == nil {
+			now := g.now()
+			r = &run{
+				id: rc.RunID, root: rc.AgentID, user: rc.UserID,
+				limits:    g.cfg.LimitsFor(rc.AgentID),
+				members:   map[string]int{rc.AgentID: 0},
+				started:   now,
+				approvals: map[string]*Approval{},
+				dedup:     map[string]cached{},
+			}
 		}
-		g.runs[rc.RunID] = r
-	}
-	d, member := r.members[rc.AgentID]
-	if !member {
-		return Entry{}, ErrNotMember
-	}
-	// Unverified callers inherit the run's user; a verified caller must be
-	// that user.
-	if rc.UserVerified && rc.UserID != r.user {
-		return Entry{}, ErrUserMismatch
-	}
-	r.seen = now
-	if r.limits.MaxDelegationDepth > 0 && d > r.limits.MaxDelegationDepth {
-		return Entry{Depth: d, UserID: r.user}, ErrDepth
-	}
-	return Entry{Depth: d, UserID: r.user}, nil
+		d, member := r.members[rc.AgentID]
+		if !member {
+			return r, ErrNotMember
+		}
+		// Unverified callers inherit the run's user; a verified caller must be
+		// that user.
+		if rc.UserVerified && rc.UserID != r.user {
+			return r, ErrUserMismatch
+		}
+		r.seen = g.now()
+		if r.limits.MaxDelegationDepth > 0 && d > r.limits.MaxDelegationDepth {
+			entry = Entry{Depth: d, UserID: r.user}
+			return r, ErrDepth
+		}
+		entry = Entry{Depth: d, UserID: r.user}
+		return r, nil
+	})
+	return entry, err
 }
 
 // Member reports a caller's standing in an existing run without creating
 // or touching the run.
-func (g *Governor) Member(runID, agentID string) (Entry, bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	r, ok := g.runs[runID]
+func (g *Governor) Member(runID, agentID string) (Entry, bool, error) {
+	r, ok, err := g.get(runID)
+	if err != nil {
+		return Entry{}, false, err
+	}
 	if !ok {
-		return Entry{}, false
+		return Entry{}, false, nil
 	}
 	d, ok := r.members[agentID]
 	if !ok {
-		return Entry{}, false
+		return Entry{}, false, nil
 	}
-	return Entry{Depth: d, UserID: r.user}, true
+	return Entry{Depth: d, UserID: r.user}, true, nil
 }
 
 // Begin admits one governed call and returns its step number. warn is set
 // when loop detection fires in "warn" mode. A *HaltError means the run is
 // (now) halted and the call must not be forwarded.
 func (g *Governor) Begin(runID string, kind Kind, fp string) (step int, warn string, err error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	r, ok := g.runs[runID]
-	if !ok {
-		return 0, "", ErrUnknownRun
-	}
-	now := g.now()
-	r.seen = now
-	lim := r.limits
-	halt := func(reason string) (int, string, error) {
-		if r.halted == "" {
-			r.halted = reason
+	err = g.update(runID, func(r *run) (*run, error) {
+		step, warn = 0, ""
+		if r == nil {
+			return nil, ErrUnknownRun
 		}
-		return r.steps, "", &HaltError{RunID: runID, Reason: r.halted}
-	}
-	switch {
-	case r.halted != "":
-		return halt(r.halted)
-	case lim.MaxDuration.Duration > 0 && now.Sub(r.started) > lim.MaxDuration.Duration:
-		return halt("max_duration exceeded")
-	case lim.MaxSteps > 0 && r.steps >= lim.MaxSteps:
-		return halt("max_steps exceeded")
-	case kind == Tool && lim.MaxToolCalls > 0 && r.tools >= lim.MaxToolCalls:
-		return halt("max_tool_calls exceeded")
-	case lim.MaxTokens > 0 && r.tokIn+r.tokOut >= lim.MaxTokens:
-		return halt("max_tokens exceeded")
-	case lim.MaxCostUSD > 0 && r.cost >= lim.MaxCostUSD:
-		return halt("max_cost_usd exceeded")
-	}
-	r.steps++
-	if kind == Tool {
-		r.tools++
-	}
-	lc := g.cfg.Loop
-	if !lc.On() {
-		return r.steps, "", nil
-	}
-	hist := &r.actHist
-	if kind == LLM {
-		hist = &r.llmHist
-	}
-	*hist = append(*hist, fp)
-	if len(*hist) > lc.Window {
-		*hist = (*hist)[len(*hist)-lc.Window:]
-	}
-	if reason := detectLoop(*hist, lc); reason != "" {
-		if lc.Action == "halt" {
-			r.steps-- // the looping call is not executed
-			if kind == Tool {
-				r.tools--
+		now := g.now()
+		r.seen = now
+		lim := r.limits
+		halt := func(reason string) error {
+			if r.halted == "" {
+				r.halted = reason
 			}
-			return halt("loop detected: " + reason)
+			step = r.steps
+			return &HaltError{RunID: runID, Reason: r.halted}
 		}
-		return r.steps, "loop suspected: " + reason, nil
-	}
-	return r.steps, "", nil
+		switch {
+		case r.halted != "":
+			return r, halt(r.halted)
+		case lim.MaxDuration.Duration > 0 && now.Sub(r.started) > lim.MaxDuration.Duration:
+			return r, halt("max_duration exceeded")
+		case lim.MaxSteps > 0 && r.steps >= lim.MaxSteps:
+			return r, halt("max_steps exceeded")
+		case kind == Tool && lim.MaxToolCalls > 0 && r.tools >= lim.MaxToolCalls:
+			return r, halt("max_tool_calls exceeded")
+		case lim.MaxTokens > 0 && r.tokIn+r.tokOut >= lim.MaxTokens:
+			return r, halt("max_tokens exceeded")
+		case lim.MaxCostUSD > 0 && r.cost >= lim.MaxCostUSD:
+			return r, halt("max_cost_usd exceeded")
+		}
+		r.steps++
+		if kind == Tool {
+			r.tools++
+		}
+		lc := g.cfg.Loop
+		if lc.On() {
+			hist := &r.actHist
+			if kind == LLM {
+				hist = &r.llmHist
+			}
+			*hist = append(*hist, fp)
+			if len(*hist) > lc.Window {
+				*hist = (*hist)[len(*hist)-lc.Window:]
+			}
+			if reason := detectLoop(*hist, lc); reason != "" {
+				if lc.Action == "halt" {
+					r.steps--
+					if kind == Tool {
+						r.tools--
+					}
+					return r, halt("loop detected: " + reason)
+				}
+				warn = "loop suspected: " + reason
+			}
+		}
+		step = r.steps
+		return r, nil
+	})
+	return step, warn, err
 }
 
 // Complete records what a call consumed. It returns a non-empty reason if
 // this call pushed the run over a budget (enforced on the next call; spend
 // already incurred cannot be undone).
-func (g *Governor) Complete(runID string, u Usage, failed bool) string {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	r, ok := g.runs[runID]
-	if !ok {
-		return ""
-	}
-	r.tokIn += u.TokensIn
-	r.tokOut += u.TokensOut
-	r.cost += u.CostUSD
-	if failed {
-		r.consecErr++
-	} else {
-		r.consecErr = 0
-	}
-	if r.halted != "" {
-		return ""
-	}
-	lim, lc := r.limits, g.cfg.Loop
-	switch {
-	case lim.MaxTokens > 0 && r.tokIn+r.tokOut >= lim.MaxTokens:
-		r.halted = "max_tokens exceeded"
-	case lim.MaxCostUSD > 0 && r.cost >= lim.MaxCostUSD:
-		r.halted = "max_cost_usd exceeded"
-	case lc.On() && lc.Action == "halt" && lc.MaxConsecutiveErrors > 0 && r.consecErr >= lc.MaxConsecutiveErrors:
-		r.halted = "no progress: consecutive failed calls"
-	}
-	return r.halted
+func (g *Governor) Complete(runID string, u Usage, failed bool) (string, error) {
+	reason := ""
+	err := g.update(runID, func(r *run) (*run, error) {
+		reason = ""
+		if r == nil {
+			return nil, ErrUnknownRun
+		}
+		r.tokIn += u.TokensIn
+		r.tokOut += u.TokensOut
+		r.cost += u.CostUSD
+		if failed {
+			r.consecErr++
+		} else {
+			r.consecErr = 0
+		}
+		if r.halted == "" {
+			lim, lc := r.limits, g.cfg.Loop
+			switch {
+			case lim.MaxTokens > 0 && r.tokIn+r.tokOut >= lim.MaxTokens:
+				r.halted = "max_tokens exceeded"
+			case lim.MaxCostUSD > 0 && r.cost >= lim.MaxCostUSD:
+				r.halted = "max_cost_usd exceeded"
+			case lc.On() && lc.Action == "halt" && lc.MaxConsecutiveErrors > 0 && r.consecErr >= lc.MaxConsecutiveErrors:
+				r.halted = "no progress: consecutive failed calls"
+			}
+		}
+		reason = r.halted
+		return r, nil
+	})
+	return reason, err
 }
 
 // Limits returns the run's effective limits.
-func (g *Governor) Limits(runID string) config.Limits {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if r, ok := g.runs[runID]; ok {
-		return r.limits
+func (g *Governor) Limits(runID string) (config.Limits, error) {
+	r, ok, err := g.get(runID)
+	if err != nil {
+		return config.Limits{}, err
 	}
-	return config.Limits{}
+	if ok {
+		return r.limits, nil
+	}
+	return config.Limits{}, ErrUnknownRun
 }
 
 // Delegate admits peer into the run at the given depth, so the peer's own
 // calls through the gateway share this run's budget.
-func (g *Governor) Delegate(runID, peer string, depth int) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	r, ok := g.runs[runID]
-	if !ok {
-		return
-	}
-	if d, ok := r.members[peer]; !ok || depth < d {
-		r.members[peer] = depth
-	}
+func (g *Governor) Delegate(runID, peer string, depth int) error {
+	return g.update(runID, func(r *run) (*run, error) {
+		if r == nil {
+			return nil, ErrUnknownRun
+		}
+		if d, ok := r.members[peer]; !ok || depth < d {
+			r.members[peer] = depth
+		}
+		return r, nil
+	})
 }
 
 // Halt stops a run. Subsequent calls fail with *HaltError.
 func (g *Governor) Halt(runID, reason string) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	r, ok := g.runs[runID]
-	if !ok {
-		return ErrUnknownRun
-	}
-	if r.halted == "" {
-		r.halted = reason
-	}
-	return nil
+	return g.update(runID, func(r *run) (*run, error) {
+		if r == nil {
+			return nil, ErrUnknownRun
+		}
+		if r.halted == "" {
+			r.halted = reason
+		}
+		return r, nil
+	})
 }
 
 // RequestApproval checks whether the call identified by fp has been
 // approved. An approved grant is consumed (single use). Otherwise a pending
 // approval is created (or reused) and its id returned.
-func (g *Governor) RequestApproval(runID, target, fp string) (id string, approved bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	r, ok := g.runs[runID]
-	if !ok {
-		return "", false
-	}
-	id = "apr_" + fp[:16]
-	if a, ok := r.approvals[id]; ok {
-		if a.Approved {
-			delete(r.approvals, id)
-			return id, true
+func (g *Governor) RequestApproval(runID, target, fp string) (id string, approved bool, err error) {
+	err = g.update(runID, func(r *run) (*run, error) {
+		id, approved = "", false
+		if r == nil {
+			return nil, ErrUnknownRun
 		}
-		return id, false
-	}
-	r.approvals[id] = &Approval{ID: id, Target: target, Requested: g.now(), fp: fp}
-	return id, false
+		id = "apr_" + fp[:16]
+		if a, ok := r.approvals[id]; ok {
+			if a.Approved {
+				delete(r.approvals, id)
+				approved = true
+			}
+			return r, nil
+		}
+		r.approvals[id] = &Approval{ID: id, Target: target, Requested: g.now(), fp: fp}
+		return r, nil
+	})
+	return id, approved, err
 }
 
 // Approve grants a pending approval.
 func (g *Governor) Approve(runID, approvalID string) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	r, ok := g.runs[runID]
-	if !ok {
-		return ErrUnknownRun
-	}
-	a, ok := r.approvals[approvalID]
-	if !ok {
-		return errors.New("unknown approval")
-	}
-	a.Approved = true
-	return nil
+	return g.update(runID, func(r *run) (*run, error) {
+		if r == nil {
+			return nil, ErrUnknownRun
+		}
+		a, ok := r.approvals[approvalID]
+		if !ok {
+			return r, ErrUnknownApproval
+		}
+		a.Approved = true
+		return r, nil
+	})
 }
 
 // Cached returns a stored response for a side-effecting call already
 // executed in this run.
-func (g *Governor) Cached(runID, key string) ([]byte, string, bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	r, ok := g.runs[runID]
+func (g *Governor) Cached(runID, key string) ([]byte, string, bool, error) {
+	r, ok, err := g.get(runID)
+	if err != nil {
+		return nil, "", false, err
+	}
 	if !ok {
-		return nil, "", false
+		return nil, "", false, nil
 	}
 	c, ok := r.dedup[key]
-	return c.body, c.ctype, ok
+	return append([]byte(nil), c.body...), c.ctype, ok, nil
 }
 
 // Remember stores the response of a side-effecting call.
-func (g *Governor) Remember(runID, key string, body []byte, ctype string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	r, ok := g.runs[runID]
-	if !ok || len(r.dedup) >= maxDedupEntries {
-		return
-	}
-	r.dedup[key] = cached{body: append([]byte(nil), body...), ctype: ctype}
+func (g *Governor) Remember(runID, key string, body []byte, ctype string) error {
+	return g.update(runID, func(r *run) (*run, error) {
+		if r == nil {
+			return nil, ErrUnknownRun
+		}
+		if len(r.dedup) >= maxDedupEntries {
+			return r, nil
+		}
+		r.dedup[key] = cached{body: append([]byte(nil), body...), ctype: ctype}
+		return r, nil
+	})
 }
 
 // Snapshot returns one run.
-func (g *Governor) Snapshot(runID string) (Snapshot, bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	r, ok := g.runs[runID]
-	if !ok {
-		return Snapshot{}, false
+func (g *Governor) Snapshot(runID string) (Snapshot, bool, error) {
+	r, ok, err := g.get(runID)
+	if err != nil {
+		return Snapshot{}, false, err
 	}
-	return r.snapshot(), true
+	if !ok {
+		return Snapshot{}, false, nil
+	}
+	return r.snapshot(), true, nil
 }
 
 // List returns all live runs, most recently active first.
-func (g *Governor) List() []Snapshot {
-	g.mu.Lock()
-	out := make([]Snapshot, 0, len(g.runs))
-	for _, r := range g.runs {
+func (g *Governor) List() ([]Snapshot, error) {
+	runs, err := g.list()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Snapshot, 0, len(runs))
+	for _, r := range runs {
 		out = append(out, r.snapshot())
 	}
-	g.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].LastSeen.After(out[j].LastSeen) })
-	return out
+	return out, nil
 }
 
 // Sweep evicts runs idle for longer than run_idle_ttl and returns their ids.
-func (g *Governor) Sweep() []string {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+func (g *Governor) Sweep() ([]string, error) {
 	cutoff := g.now().Add(-g.cfg.RunIdleTTL.Duration)
 	var gone []string
-	for id, r := range g.runs {
-		if r.seen.Before(cutoff) {
-			delete(g.runs, id)
-			gone = append(gone, id)
+	runs, err := g.list()
+	if err != nil {
+		return nil, err
+	}
+	for _, observed := range runs {
+		deleted := false
+		if err := g.update(observed.id, func(r *run) (*run, error) {
+			deleted = r != nil && r.seen.Before(cutoff)
+			if deleted {
+				return nil, nil
+			}
+			return r, nil
+		}); err != nil {
+			return gone, err
+		} else if deleted {
+			gone = append(gone, observed.id)
 		}
 	}
-	return gone
+	return gone, nil
 }
 
 func (r *run) snapshot() Snapshot {

@@ -57,8 +57,8 @@ func TestCostBudgetHaltsNextCall(t *testing.T) {
 	g := New(testCfg(t, base))
 	_, _ = g.Enter(rc("r1", "a"))
 	_, _, _ = g.Begin("r1", LLM, "x")
-	if reason := g.Complete("r1", Usage{CostUSD: 1.5}, false); reason != "max_cost_usd exceeded" {
-		t.Fatalf("reason = %q", reason)
+	if reason, err := g.Complete("r1", Usage{CostUSD: 1.5}, false); err != nil || reason != "max_cost_usd exceeded" {
+		t.Fatalf("reason = %q, err=%v", reason, err)
 	}
 	if _, _, err := g.Begin("r1", LLM, "y"); !isHalt(err) {
 		t.Fatalf("want halt, got %v", err)
@@ -77,7 +77,10 @@ func TestRepeatLoopHalts(t *testing.T) {
 	if !isHalt(err) {
 		t.Fatalf("third identical call should halt, got %v", err)
 	}
-	s, _ := g.Snapshot("r1")
+	s, ok, err := g.Snapshot("r1")
+	if err != nil || !ok {
+		t.Fatalf("snapshot: ok=%t err=%v", ok, err)
+	}
 	if s.Steps != 2 || s.ToolCalls != 2 {
 		t.Fatalf("looping call must not be counted: %+v", s)
 	}
@@ -145,12 +148,12 @@ func TestConsecutiveErrorsHalt(t *testing.T) {
 	g := New(testCfg(t, base))
 	_, _ = g.Enter(rc("r1", "a"))
 	for i := 0; i < 2; i++ {
-		if r := g.Complete("r1", Usage{}, true); r != "" {
-			t.Fatalf("early halt %q", r)
+		if r, err := g.Complete("r1", Usage{}, true); err != nil || r != "" {
+			t.Fatalf("early halt %q err=%v", r, err)
 		}
 	}
-	if r := g.Complete("r1", Usage{}, true); r == "" {
-		t.Fatal("want halt after 3 consecutive errors")
+	if r, err := g.Complete("r1", Usage{}, true); err != nil || r == "" {
+		t.Fatalf("want halt after 3 consecutive errors, got %q err=%v", r, err)
 	}
 }
 
@@ -160,12 +163,16 @@ func TestMembershipAndDelegation(t *testing.T) {
 	if _, err := g.Enter(rc("r1", "b")); !errors.Is(err, ErrNotMember) {
 		t.Fatalf("undelegated agent must be rejected, got %v", err)
 	}
-	g.Delegate("r1", "b", 1)
+	if err := g.Delegate("r1", "b", 1); err != nil {
+		t.Fatal(err)
+	}
 	e, err := g.Enter(rc("r1", "b"))
 	if err != nil || e.Depth != 1 {
 		t.Fatalf("delegated agent: depth %d err %v", e.Depth, err)
 	}
-	g.Delegate("r1", "c", 2)
+	if err := g.Delegate("r1", "c", 2); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := g.Enter(rc("r1", "c")); !errors.Is(err, ErrDepth) {
 		t.Fatalf("depth 2 > max 1 must be rejected, got %v", err)
 	}
@@ -175,17 +182,20 @@ func TestApprovalIsSingleUse(t *testing.T) {
 	g := New(testCfg(t, base))
 	_, _ = g.Enter(rc("r1", "a"))
 	fp := Fingerprint("tool", "x/y", nil)
-	id, ok := g.RequestApproval("r1", "x/y", fp)
+	id, ok, err := g.RequestApproval("r1", "x/y", fp)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if ok || id == "" {
 		t.Fatal("first request must be pending")
 	}
 	if err := g.Approve("r1", id); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := g.RequestApproval("r1", "x/y", fp); !ok {
+	if _, ok, err := g.RequestApproval("r1", "x/y", fp); err != nil || !ok {
 		t.Fatal("approved call must pass")
 	}
-	if _, ok := g.RequestApproval("r1", "x/y", fp); ok {
+	if _, ok, err := g.RequestApproval("r1", "x/y", fp); err != nil || ok {
 		t.Fatal("approval must be consumed")
 	}
 }
@@ -196,8 +206,8 @@ func TestSweep(t *testing.T) {
 	g.now = func() time.Time { return now }
 	_, _ = g.Enter(rc("r1", "a"))
 	g.now = func() time.Time { return now.Add(2 * time.Minute) }
-	if gone := g.Sweep(); len(gone) != 1 || gone[0] != "r1" {
-		t.Fatalf("gone = %v", gone)
+	if gone, err := g.Sweep(); err != nil || len(gone) != 1 || gone[0] != "r1" {
+		t.Fatalf("gone = %v err=%v", gone, err)
 	}
 }
 

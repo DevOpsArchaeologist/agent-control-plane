@@ -10,7 +10,7 @@ C4Deployment
         Container(agentPod, "Agent pod", "Deployment", "Projected token, audience agentgw")
       }
       Deployment_Node(nsGateway, "Namespace agentgw", "Helm release") {
-        Container(gatewayPod, "agentgw pod", "Deployment, 1 replica", "Non-root, read-only filesystem")
+        Container(gatewayPod, "agentgw pod", "Deployment, 1+ replicas", "Non-root; Redis-shared run and quota state when scaled")
       }
       Deployment_Node(nsInference, "Namespace inference", "Karpenter GPU NodePool") {
         Container(vllmPods, "vLLM pods", "Headless Service", "One KV cache per pod")
@@ -30,5 +30,6 @@ C4Deployment
   Rel(gatewayPod, mcpPods, "Forwards permitted tool calls to", "HTTP")
 ```
 
-The agentgw pod runs one replica because run state is held in memory. The
-chart refuses `replicaCount` above 1 until shared run state ships.
+The chart defaults to one replica with in-memory run and quota state. For
+multiple replicas, configure `state.redis.url_env` and inject the Redis URL
+from a Kubernetes Secret; readiness and governed operations depend on Redis.

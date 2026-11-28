@@ -73,7 +73,7 @@ func TestContextOverflowReturnsStandardErrorAndKeepsRunAlive(t *testing.T) {
 			t.Fatalf("call %d: want 400 context_length_exceeded, got %d %s", i, resp.StatusCode, b)
 		}
 	}
-	if snap, _ := h.gov.Snapshot("r1"); snap.Halted {
+	if snap, ok, err := h.gov.Snapshot("r1"); err != nil || !ok || snap.Halted {
 		t.Fatalf("context overflow must not halt the run: %s", snap.HaltReason)
 	}
 	// The agent compacts its history and carries on in the same run.

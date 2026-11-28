@@ -152,7 +152,9 @@ func TestTrackerMatchesModel(t *testing.T) {
 			case 0:
 				tokens := rapid.Int64Range(0, 600).Draw(t, "tokens")
 				cost := float64(rapid.IntRange(0, 4).Draw(t, "cost")) / 8
-				tr.Add(agent, user, tokens, cost)
+				if _, err := tr.Add(agent, user, tokens, cost); err != nil {
+					t.Fatal(err)
+				}
 				m.add(agent, user, tokens, cost, now)
 			case 1:
 				now = now.Add(time.Duration(rapid.Int64Range(1, 7200).Draw(t, "advance_s")) * time.Second)
@@ -182,7 +184,9 @@ func TestUsersAreIsolated(t *testing.T) {
 		limit := rapid.Int64Range(1, 10).Draw(t, "limit")
 		tr := New([]Rule{{Name: "per-user", Scope: ScopeUser, Period: Day, MaxRequests: limit}}, time.Now)
 		for i := int64(0); i < limit+rapid.Int64Range(0, 5).Draw(t, "extra"); i++ {
-			tr.Add("agent", "alice", 1, 0)
+			if _, err := tr.Add("agent", "alice", 1, 0); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if tr.Check("agent", "alice") == nil {
 			t.Fatal("alice is over her limit")
@@ -196,9 +200,16 @@ func TestUsersAreIsolated(t *testing.T) {
 func TestEntriesReportUsage(t *testing.T) {
 	now := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	tr := New([]Rule{{Name: "team-day", Scope: ScopeAgent, Period: Day, MaxCostUSD: 5}}, func() time.Time { return now })
-	tr.Add("support-a", "alice", 100, 1.25)
-	tr.Add("support-a", "bob", 50, 0.75)
-	es := tr.Entries()
+	if _, err := tr.Add("support-a", "alice", 100, 1.25); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Add("support-a", "bob", 50, 0.75); err != nil {
+		t.Fatal(err)
+	}
+	es, err := tr.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(es) != 1 {
 		t.Fatalf("entries: %+v", es)
 	}
@@ -213,11 +224,17 @@ func TestOldWindowsAreForgotten(t *testing.T) {
 	now := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	tr := New([]Rule{{Name: "m", Scope: ScopeAgent, Period: Minute, MaxRequests: 1}}, func() time.Time { return now })
 	for i := 0; i < 500; i++ {
-		tr.Add("a", "", 0, 0)
+		if _, err := tr.Add("a", "", 0, 0); err != nil {
+			t.Fatal(err)
+		}
 		now = now.Add(time.Minute)
 		_ = tr.Check("a", "")
 	}
-	if n := len(tr.Entries()); n > 2 {
+	es, err := tr.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(es); n > 2 {
 		t.Fatalf("expired windows must be dropped, have %d entries", n)
 	}
 }

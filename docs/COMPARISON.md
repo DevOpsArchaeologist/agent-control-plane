@@ -28,6 +28,7 @@ large-enterprise use in November 2026.
 
 | Capability | agentgw | Who else |
 |---|---|---|
+| Shared run and quota state across replicas | Yes, Redis-backed; Redis availability and HA depend on deployment | agentgateway; hosted products |
 | Quotas per agent or per user: requests, tokens, dollars per minute, hour, day or month | Yes | LiteLLM, Kong, Portkey, Azure APIM, Agent Router, agentgateway |
 | OpenAI-compatible model routing with fallback models | Yes | All |
 | Retries with exponential backoff, honoring `Retry-After` | Yes, inside one run step | Portkey, LiteLLM, Kong |
@@ -50,7 +51,6 @@ large-enterprise use in November 2026.
 
 | Capability | agentgw today | Who has it | Plan |
 |---|---|---|---|
-| High availability with shared state across replicas | Single replica | All hosted products; agentgateway | Redis-backed run and quota state |
 | Act as the user on SaaS and data tools (OAuth on-behalf-of, token exchange, credential vault) | No | agentgateway, Kong, AWS, Portkey, LiteLLM | Entra on-behalf-of and RFC 8693 |
 | Policy language (Cedar, CEL, OPA) | YAML allow-lists | AWS (Cedar), agentgateway (CEL, OPA) | Cedar |
 | Inference-pool and KV-cache-aware routing | Run-pinned pods | Agent Router, agentgateway, Kong | Gateway API Inference Extension |

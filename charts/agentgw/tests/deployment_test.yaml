@@ -62,13 +62,31 @@ tests:
       - equal:
           path: spec.strategy.type
           value: Recreate
-  - it: refuses more than one replica until run state is shared
+  - it: refuses multiple replicas without Redis shared state
     template: deployment.yaml
     set:
       replicaCount: 2
     asserts:
       - failedTemplate:
-          errorPattern: replicaCount
+          errorPattern: missing property 'state'
+  - it: allows multiple replicas with Redis shared state and a rolling update
+    template: deployment.yaml
+    set:
+      replicaCount: 3
+      config.state.redis.url_env: AGENTGW_REDIS_URL
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3
+      - equal:
+          path: spec.strategy.type
+          value: RollingUpdate
+      - equal:
+          path: spec.strategy.rollingUpdate.maxUnavailable
+          value: 0
+      - equal:
+          path: spec.strategy.rollingUpdate.maxSurge
+          value: 1
   - it: reads the admin token from an existing secret
     template: deployment.yaml
     set:

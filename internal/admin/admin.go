@@ -8,6 +8,7 @@ package admin
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -76,12 +77,21 @@ func (a *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 }
 
 func (a *Server) listRuns(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"runs": a.gov.List()})
+	runs, err := a.gov.List()
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "shared run state unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
 }
 
 func (a *Server) getRun(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	snap, ok := a.gov.Snapshot(id)
+	snap, ok, err := a.gov.Snapshot(id)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "shared run state unavailable"})
+		return
+	}
 	events := a.led.Tail(id)
 	if !ok && len(events) == 0 {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown run"})
@@ -103,9 +113,21 @@ func (a *Server) haltRun(w http.ResponseWriter, r *http.Request) {
 	if body.Reason == "" {
 		body.Reason = "halted by operator"
 	}
-	snap, ok := a.gov.Snapshot(id)
-	if !ok || a.gov.Halt(id, body.Reason) != nil {
+	snap, ok, err := a.gov.Snapshot(id)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "shared run state unavailable"})
+		return
+	}
+	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown run"})
+		return
+	}
+	if err := a.gov.Halt(id, body.Reason); err != nil {
+		status := http.StatusNotFound
+		if errors.Is(err, governor.ErrStateUnavailable) {
+			status = http.StatusServiceUnavailable
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 	_ = a.led.Record(ledger.Event{Type: ledger.AdminHalt, RunID: id, AgentID: snap.RootAgent, Reason: body.Reason})
@@ -115,10 +137,22 @@ func (a *Server) haltRun(w http.ResponseWriter, r *http.Request) {
 func (a *Server) approve(w http.ResponseWriter, r *http.Request) {
 	id, aid := r.PathValue("id"), r.PathValue("aid")
 	if err := a.gov.Approve(id, aid); err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		status := http.StatusNotFound
+		if errors.Is(err, governor.ErrStateUnavailable) {
+			status = http.StatusServiceUnavailable
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
-	snap, _ := a.gov.Snapshot(id)
+	snap, ok, err := a.gov.Snapshot(id)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "shared run state unavailable"})
+		return
+	}
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown run"})
+		return
+	}
 	_ = a.led.Record(ledger.Event{Type: "approval.granted", RunID: id, AgentID: snap.RootAgent,
 		Detail: map[string]any{"approval_id": aid}})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "approved"})
@@ -130,7 +164,12 @@ func (a *Server) listQuotas(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, []quota.Entry{})
 		return
 	}
-	writeJSON(w, http.StatusOK, a.quota.Entries())
+	entries, err := a.quota.Entries()
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "quota state unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, entries)
 }
 
 func (a *Server) listToolPins(w http.ResponseWriter, r *http.Request) {
@@ -161,7 +200,11 @@ func (a *Server) approveTool(w http.ResponseWriter, r *http.Request) {
 // metrics writes Prometheus text exposition format.
 func (a *Server) metrics(w http.ResponseWriter, _ *http.Request) {
 	st := a.led.Stats()
-	runs := a.gov.List()
+	runs, err := a.gov.List()
+	if err != nil {
+		http.Error(w, "shared run state unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	halted := 0
 	for _, r := range runs {
 		if r.Halted {
