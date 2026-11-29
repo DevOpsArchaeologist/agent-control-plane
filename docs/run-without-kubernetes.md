@@ -125,6 +125,7 @@ docker compose --profile redis up --build -d
 ```
 
 Run budgets, approvals, replay of side-effecting tools and quotas are
-then shared through Redis; rate limits are still per replica. To run several replicas, put a load balancer
+then shared through Redis; the [Limits](../README.md#limits) section of the
+README lists exactly what is shared. To run several replicas, put a load balancer
 in front, and give Redis TLS, a password and persistence. The Redis in
 `compose.yaml` is for trying this out, not for production.
