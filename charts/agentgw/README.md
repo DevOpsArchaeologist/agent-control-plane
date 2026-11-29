@@ -69,7 +69,8 @@ Non-root (UID 65532), read-only root filesystem, all capabilities dropped,
 restarts when its configuration changes. With Redis configured, run budgets,
 delegation, approvals, side-effect replay results, quota usage and rate limits
 are shared across replicas. Redis availability is required for readiness and governed
-requests.
+requests, unless some routes set `on_state_unavailable: open`; readiness
+then stays up and those routes keep serving without shared state.
 
 ## Development
 

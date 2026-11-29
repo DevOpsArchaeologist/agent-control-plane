@@ -36,6 +36,7 @@ const (
 	GuardrailBlocked = "guardrail.blocked"
 	GuardrailFlagged = "guardrail.flagged"
 	AdminHalt        = "admin.halt"
+	StateUnavailable = "state.unavailable"
 )
 
 // Event is one immutable ledger entry.

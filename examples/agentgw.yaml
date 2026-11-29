@@ -10,6 +10,11 @@ admin_token_env: AGENTGW_ADMIN_TOKEN
 # state:
 #   redis:
 #     url_env: AGENTGW_REDIS_URL
+#   # When Redis cannot be reached: closed (default) refuses calls with 503;
+#   # open lets them through without budgets, quotas or rate limits and
+#   # records it. Models, MCP servers and services can override this with
+#   # on_state_unavailable. Approvals and side-effect replay never fail open.
+#   on_unavailable: closed
 
 auth:
   mode: api_key        # agents send "Authorization: Bearer <key>"

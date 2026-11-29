@@ -61,15 +61,17 @@ func (s *Server) handleService(w http.ResponseWriter, r *http.Request) {
 	}
 	sum := sha256.Sum256(body)
 	fp := governor.Fingerprint("service", name, path, hex.EncodeToString(sum[:]))
-	if s.overQuota(w, c, name, nil) {
+	if s.overQuota(w, c, name, svc.OnStateUnavailable, nil) {
 		return
 	}
 	step, warn, err := s.gov.Begin(c.rc.RunID, governor.Service, fp)
-	if err != nil {
-		if errors.Is(err, governor.ErrStateUnavailable) {
-			httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
+	if errors.Is(err, governor.ErrStateUnavailable) {
+		if !s.stateUnavailable(w, c, name, svc.OnStateUnavailable, "shared run state") {
 			return
 		}
+		step, warn, err = 0, "", nil
+	}
+	if err != nil {
 		if s.halted(c, err, name) {
 			httpError(w, http.StatusTooManyRequests, "run_halted", err.Error())
 		} else {

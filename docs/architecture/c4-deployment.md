@@ -32,4 +32,5 @@ C4Deployment
 
 The chart defaults to one replica with in-memory run, quota and rate limit state. For
 multiple replicas, configure `state.redis.url_env` and inject the Redis URL
-from a Kubernetes Secret; readiness and governed operations depend on Redis.
+from a Kubernetes Secret; readiness and governed operations depend on Redis,
+unless routes are set to fail open (ADR 16).

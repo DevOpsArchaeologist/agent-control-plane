@@ -63,7 +63,7 @@ func (s *Server) handleA2A(w http.ResponseWriter, r *http.Request) {
 	step := 0
 	fp := ""
 	if governed {
-		if s.overQuota(w, c, name, rpcID(req.ID)) {
+		if s.overQuota(w, c, name, "closed", rpcID(req.ID)) {
 			return
 		}
 		lim, err := s.gov.Limits(c.rc.RunID)
