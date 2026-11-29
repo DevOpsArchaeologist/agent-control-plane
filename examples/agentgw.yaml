@@ -170,7 +170,8 @@ models:
     # OpenAI takes the key in another header: api_key_header: api-key.
     # Anthropic models can use the native API with prompt caching:
     # api: anthropic, prompt_cache: true. Bedrock models can use the native
-    # Converse API: api: bedrock
+    # Converse API: api: bedrock, signed with the pod's IAM role through
+    # aws_auth: sigv4
     context_window: 400000
     affinity: none
     # One public endpoint, so retry rate limits and 5xx with backoff.

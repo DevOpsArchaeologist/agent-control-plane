@@ -491,3 +491,40 @@ func TestModelAPIValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestAWSAuthConfig(t *testing.T) {
+	c, err := Parse([]byte(twoModels + `, {name: b, api: bedrock, aws_auth: sigv4, backends: ["https://bedrock-runtime.eu-west-1.amazonaws.com"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := c.Models[len(c.Models)-1]
+	for backend, want := range map[string]string{
+		"https://bedrock-runtime.us-east-1.amazonaws.com":                          "us-east-1",
+		"https://bedrock-runtime-fips.us-gov-west-1.amazonaws.com":                 "us-gov-west-1",
+		"https://vpce-0abc-xyz.bedrock-runtime.ap-southeast-2.vpce.amazonaws.com/": "ap-southeast-2",
+		"http://127.0.0.1:8080": "",
+	} {
+		if got := m.SigningRegion(backend); got != want {
+			t.Errorf("SigningRegion(%q) = %q, want %q", backend, got, want)
+		}
+	}
+	m.AWSRegion = "eu-central-1"
+	if m.SigningRegion("http://127.0.0.1") != "eu-central-1" {
+		t.Error("aws_region wins")
+	}
+}
+
+func TestAWSAuthValidation(t *testing.T) {
+	cases := map[string]string{
+		"aws_auth must be sigv4":            `, {name: x, api: bedrock, backends: ["http://x"], aws_auth: iam}]}`,
+		"aws_auth needs api: bedrock":       `, {name: x, backends: ["http://x"], aws_auth: sigv4, aws_region: us-east-1}]}`,
+		"use api_key_env or aws_auth":       `, {name: x, api: bedrock, backends: ["http://x"], aws_auth: sigv4, aws_region: us-east-1, api_key_env: K}]}`,
+		`cannot be read from backend "http`: `, {name: x, api: bedrock, backends: ["http://x"], aws_auth: sigv4}]}`,
+		"aws_region needs aws_auth":         `, {name: x, api: bedrock, backends: ["http://x"], aws_region: us-east-1}]}`,
+	}
+	for want, y := range cases {
+		if _, err := Parse([]byte(twoModels + y)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+}

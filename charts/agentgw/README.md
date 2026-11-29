@@ -50,6 +50,18 @@ pod-spec snippet. Each agent is listed in `config.agents` with
 | `image.digest` | `""` | Pin the image by digest in production. |
 | `replicaCount` | `1` | More than one requires `config.state.redis.url_env`. |
 
+## Calling Amazon Bedrock with an IAM role
+
+For models with `aws_auth: sigv4`, annotate the service account with an
+IAM role (IRSA), or create an EKS Pod Identity association for it. See
+[docs/model-providers.md](../../docs/model-providers.md#signing-with-aws-credentials).
+
+```yaml
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/agentgw-bedrock
+```
+
 ## Security defaults
 
 Non-root (UID 65532), read-only root filesystem, all capabilities dropped,

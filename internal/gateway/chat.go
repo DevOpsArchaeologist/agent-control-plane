@@ -457,6 +457,11 @@ func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, cc *chatCal
 		out.Header.Set("Accept", "text/event-stream")
 	}
 	setModelHeaders(out.Header, m, cc.rc)
+	if err := s.signModelRequest(ctx, out, m, backend, body); err != nil {
+		s.log.Error("AWS credentials unavailable", "model", m.Name, "err", err)
+		httpError(w, http.StatusServiceUnavailable, "credentials_unavailable", "AWS credentials for model "+m.Name+" are not available")
+		return chatResult{done: true, status: http.StatusServiceUnavailable}
+	}
 
 	resp, err := s.client.Do(out)
 	if err != nil {

@@ -168,6 +168,9 @@ func (s *Server) postJSON(ctx context.Context, cc *chatCall, m config.Model, url
 	}
 	req.Header.Set("Content-Type", "application/json")
 	setModelHeaders(req.Header, m, cc.rc)
+	if err := s.signModelRequest(ctx, req, m, url, body); err != nil {
+		return 0, nil, err
+	}
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return 0, nil, err

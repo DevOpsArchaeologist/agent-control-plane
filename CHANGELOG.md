@@ -8,6 +8,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `aws_auth: sigv4` signs Bedrock requests with AWS Signature Version 4.
+  Credentials come from environment keys, an EKS service-account role
+  (IRSA, through STS `AssumeRoleWithWebIdentity`) or EKS Pod Identity, and
+  temporary ones are renewed before they expire. Missing credentials give
+  503 `credentials_unavailable`.
 - Native Amazon Bedrock Converse API: with `api: bedrock`, agentgw
   translates OpenAI chat completions to Converse and ConverseStream for any
   Bedrock model, decodes the AWS event stream into OpenAI chunks, and
