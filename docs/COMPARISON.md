@@ -56,7 +56,7 @@ large-enterprise use in November 2026.
 | Inference-pool and KV-cache-aware routing | Run-pinned pods | Agent Router, agentgateway, Kong | Gateway API Inference Extension |
 | MCP registry and virtual MCP servers | Config lists | Kong, Portkey, Google, IBM ContextForge, agentgateway | Later |
 | Admin console | API only | All ten | Later |
-| Translation between provider APIs (Anthropic, Bedrock, Gemini) | Native Anthropic Messages API with prompt caching; others through their OpenAI-compatible endpoints (see docs/model-providers.md) | 9 of 10 | Bedrock Converse next |
+| Translation between provider APIs (Anthropic, Bedrock, Gemini) | Native Anthropic Messages and Bedrock Converse APIs with prompt caching; others through their OpenAI-compatible endpoints (see docs/model-providers.md) | 9 of 10 | SigV4 signing for Bedrock; Gemini native |
 | Gateway-issued scoped keys (virtual keys) | Keys from config | LiteLLM, Kong, Azure, Apigee, TrueFoundry, Portkey, agentgateway | After shared state, so keys survive restarts |
 | Team and tenant hierarchy with budgets at each level | Agent ID globs | LiteLLM, Azure, Databricks, TrueFoundry, Portkey | Later |
 

@@ -435,24 +435,20 @@ func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, cc *chatCal
 	backend string, body []byte) chatResult {
 	ctx, cancel := context.WithTimeout(ctx, m.Timeout.Duration)
 	defer cancel()
-	var dropped []string
-	if m.API == "anthropic" {
-		translated, d, err := toAnthropic(body, m)
-		if err != nil {
-			msg := "the request cannot be translated for an Anthropic model"
-			var ue *unsupportedError
-			if errors.As(err, &ue) {
-				msg = ue.msg
-			}
-			httpError(w, http.StatusBadRequest, "invalid_request", msg)
-			return chatResult{done: true, status: http.StatusBadRequest}
+	body, dropped, err := toNative(m, body)
+	if err != nil {
+		msg := "the request cannot be translated for this model's API"
+		var ue *unsupportedError
+		if errors.As(err, &ue) {
+			msg = ue.msg
 		}
-		body, dropped = translated, d
-		if len(dropped) > 0 {
-			w.Header().Set(HeaderDroppedParams, strings.Join(dropped, ","))
-		}
+		httpError(w, http.StatusBadRequest, "invalid_request", msg)
+		return chatResult{done: true, status: http.StatusBadRequest}
 	}
-	out, err := http.NewRequestWithContext(ctx, http.MethodPost, modelURL(m, backend), bytes.NewReader(body))
+	if len(dropped) > 0 {
+		w.Header().Set(HeaderDroppedParams, strings.Join(dropped, ","))
+	}
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, modelURL(m, backend, cc.streaming), bytes.NewReader(body))
 	if err != nil {
 		return chatResult{}
 	}
@@ -489,28 +485,35 @@ func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, cc *chatCal
 	}
 	if cc.streaming {
 		copyResponseHeaders(w.Header(), resp.Header)
-		w.WriteHeader(resp.StatusCode)
-		if m.API == "anthropic" {
-			return chatResult{done: true, usage: relayAnthropicSSE(w, resp.Body), status: resp.StatusCode, dropped: dropped}
+		var u usage
+		switch m.API {
+		case "anthropic":
+			w.WriteHeader(resp.StatusCode)
+			u = relayAnthropicSSE(w, resp.Body)
+		case "bedrock":
+			// Bedrock streams AWS event-stream frames; the agent gets SSE.
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(resp.StatusCode)
+			u = relayBedrockStream(w, resp.Body, upstreamName(m))
+		default:
+			w.WriteHeader(resp.StatusCode)
+			u = relaySSE(w, resp.Body)
 		}
-		return chatResult{done: true, usage: relaySSE(w, resp.Body), status: resp.StatusCode}
+		return chatResult{done: true, usage: u, status: resp.StatusCode, dropped: dropped}
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxBufferedResp))
 	var parsed struct {
-		Usage usage `json:"usage"`
+		Usage usage
 	}
-	if m.API == "anthropic" {
-		translated, u, err := fromAnthropic(b)
-		if err != nil {
-			s.log.Warn("unreadable Anthropic response", "model", m.Name, "backend", backend, "err", err)
-			httpError(w, http.StatusBadGateway, "upstream_invalid_response", "the model returned a response agentgw could not read")
-			return chatResult{done: true, status: http.StatusBadGateway}
-		}
-		b, parsed.Usage = translated, u
-		resp.Header.Del("Content-Type")
+	translated, u, err := fromNative(m, b)
+	if err != nil {
+		s.log.Warn("unreadable model response", "model", m.Name, "backend", backend, "err", err)
+		httpError(w, http.StatusBadGateway, "upstream_invalid_response", "the model returned a response agentgw could not read")
+		return chatResult{done: true, status: http.StatusBadGateway}
+	}
+	b, parsed.Usage = translated, u
+	if m.API != "" && m.API != "openai" {
 		resp.Header.Set("Content-Type", "application/json")
-	} else {
-		_ = json.Unmarshal(b, &parsed)
 	}
 	// Output checks need the whole response, so they run on non-streaming
 	// calls only. A withheld response was still paid for.

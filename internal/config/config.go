@@ -364,11 +364,13 @@ type Model struct {
 	Affinity      string     `yaml:"affinity"` // "run" (default) or "none"
 	APIKeyEnv     string     `yaml:"api_key_env"`
 	// API is the backend protocol: "openai" (the default) for OpenAI-compatible
-	// Chat Completions, or "anthropic" for the Anthropic Messages API, which
-	// agentgw translates to and from so agents keep the OpenAI format.
+	// Chat Completions, "anthropic" for the Anthropic Messages API, or
+	// "bedrock" for the Amazon Bedrock Converse API. agentgw translates to and
+	// from the native APIs, so agents keep the OpenAI format.
 	API string `yaml:"api"`
-	// PromptCache asks an anthropic model to cache the system prompt and the
-	// conversation so far, so each turn of an agent loop rereads it cheaply.
+	// PromptCache asks an anthropic or bedrock model to cache the system
+	// prompt and the conversation so far, so each turn of an agent loop
+	// rereads it cheaply.
 	PromptCache bool `yaml:"prompt_cache"`
 	// APIKeyHeader names the header that carries the API key. Empty or
 	// Authorization sends "Authorization: Bearer <key>"; any other name,
@@ -653,11 +655,11 @@ func (c *Config) validate() error {
 		if err := m.validateHeaders(); err != nil {
 			return err
 		}
-		if m.API != "" && m.API != "openai" && m.API != "anthropic" {
-			return fmt.Errorf("model %q: api must be openai or anthropic", m.Name)
+		if m.API != "" && m.API != "openai" && m.API != "anthropic" && m.API != "bedrock" {
+			return fmt.Errorf("model %q: api must be openai, anthropic or bedrock", m.Name)
 		}
-		if m.PromptCache && m.API != "anthropic" {
-			return fmt.Errorf("model %q: prompt_cache needs api: anthropic", m.Name)
+		if m.PromptCache && m.API != "anthropic" && m.API != "bedrock" {
+			return fmt.Errorf("model %q: prompt_cache needs api: anthropic or bedrock", m.Name)
 		}
 		if m.PriceCacheReadPerM < 0 || m.PriceCacheWritePerM < 0 {
 			return fmt.Errorf("model %q: cache prices must not be negative", m.Name)

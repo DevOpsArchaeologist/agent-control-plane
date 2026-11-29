@@ -9,8 +9,8 @@ do not support.
 
 Each provider's layer is a translation of its native API, with gaps. For
 Anthropic, agentgw also speaks the native Messages API, which keeps
-prompt caching and the full feature set; a native Bedrock adapter is on
-the roadmap.
+prompt caching and the full feature set, and for Bedrock the native
+Converse API, which covers every model family on Bedrock.
 
 ## How a provider model is configured
 
@@ -132,26 +132,80 @@ Source: Google's [OpenAI compatibility](https://ai.google.dev/gemini-api/docs/op
 
 ## Amazon Bedrock
 
+agentgw can call Bedrock two ways. Use the native Converse API for most
+models; it works the same way for every model family on Bedrock.
+
+### Native Converse API (recommended)
+
+```yaml
+models:
+  - name: bedrock-claude
+    upstream_model: us.anthropic.claude-opus-5-5   # model ID, inference profile or ARN
+    api: bedrock
+    prompt_cache: true                             # for models that support caching
+    backends: ["https://bedrock-runtime.us-east-1.amazonaws.com"]
+    api_key_env: BEDROCK_API_KEY                   # a Bedrock API key
+    external: true
+    price_input_per_m: 0                           # set to your prices
+    price_output_per_m: 0
+    price_cache_read_per_m: 0
+    price_cache_write_per_m: 0
+```
+
+With `api: bedrock`, agents still send OpenAI chat completions. agentgw
+calls `POST /model/{model}/converse`, or `converse-stream` when the agent
+streams, and translates the response and the event stream back to the
+OpenAI format. The model ID goes in the URL, escaped, so inference profile
+ARNs work.
+
+- **Prompt caching.** `prompt_cache: true` adds a cache point after the
+  system prompt and at the end of the conversation. Only some models
+  cache; check the model card. Usage counts cached tokens in the prompt
+  total, and the cost uses the cache prices, as for Anthropic.
+- **What is translated.** System and developer messages, tool calls and
+  tool results, `tools` (with `strict`), `tool_choice` (`auto`,
+  `required`, a named tool), `max_tokens` / `max_completion_tokens`,
+  `temperature`, `top_p`, `stop`, `reasoning_effort` (as effort) and a
+  `json_schema` `response_format` (as structured output) all map across.
+  `thinking` sent by the agent goes in `additionalModelRequestFields`.
+- **Dropped,** and listed in `X-Agent-Dropped-Params` and the ledger:
+  `top_k`, which is model-specific on Bedrock, and `parallel_tool_calls`,
+  which Converse has no setting for. Converse has no "none" tool choice:
+  agentgw leaves the tools out when the conversation has no tool calls
+  yet, which has the same effect, and otherwise drops the choice.
+- **Refused with a 400:** images given as links (Converse takes image
+  bytes, so send base64 data URLs in png, jpeg, gif or webp), `n` other
+  than 1, a `response_format` other than `json_schema` or `text`, audio or
+  file content, and non-function tools.
+- **Not returned:** reasoning content. Finish reasons map as `end_turn` to
+  `stop`, `max_tokens` to `length`, `tool_use` to `tool_calls`, and
+  `guardrail_intervened` and `content_filtered` to `content_filter`.
+- **Authentication** is a Bedrock API key sent as a bearer token. Signing
+  requests with IAM credentials (SigV4), such as an EKS pod's
+  service-account role, is not supported yet. agentgw sends a static key,
+  so a short-term key needs rotating in the environment before it expires.
+
+### OpenAI-compatible endpoint
+
 ```yaml
 models:
   - name: bedrock-gpt-oss
     upstream_model: openai.gpt-oss-120b-1:0   # from the model's Bedrock model card
     backends: ["https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"]
-    api_key_env: BEDROCK_API_KEY              # a Bedrock API key
+    api_key_env: BEDROCK_API_KEY
     external: true
     price_input_per_m: 0                      # set to your price
     price_output_per_m: 0
 ```
 
-- Authentication is a Bedrock API key sent as a bearer token. agentgw
-  sends a static key, so short-term keys that expire need to be rotated
-  in the environment; signing requests with IAM credentials (SigV4) is
-  not supported.
-- Chat Completions support differs by model, and some model IDs need a
-  cross-Region prefix such as `us.` or `global.`. Check the model's
-  Bedrock model card for the endpoint and ID before configuring it.
+Chat Completions support differs by model, and some model IDs need a
+cross-Region prefix such as `us.` or `global.`. Check the model's Bedrock
+model card for the endpoint and ID before configuring it.
 
-Source: AWS's [Chat Completions API](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions-mantle.html) guide.
+Sources: AWS's [Converse](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html),
+[ConverseStream](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ConverseStream.html),
+[prompt caching](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html) and
+[Chat Completions API](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions-mantle.html) pages.
 
 ## Azure OpenAI
 
@@ -179,7 +233,10 @@ Source: Microsoft's [API version lifecycle](https://learn.microsoft.com/azure/fo
 
 agentgw's tests run stand-in servers that accept a request only with the
 provider's path and key header: the Messages API with `x-api-key` and the
-API version, in regular and streaming form (native Anthropic), a bearer key and workspace header on a
+API version, in regular and streaming form (native Anthropic); the
+Converse paths with a bearer key, including AWS event-stream frames and
+mid-stream exceptions (native Bedrock), with the frame decoder checked
+against AWS's published test vectors; a bearer key and workspace header on a
 base URL ending in a slash (Anthropic), and an `api-key` header (Azure).
 They also check that external models never receive run, agent or user
 IDs. These tests do not call the real providers; try each provider with

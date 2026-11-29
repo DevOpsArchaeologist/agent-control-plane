@@ -8,6 +8,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Native Amazon Bedrock Converse API: with `api: bedrock`, agentgw
+  translates OpenAI chat completions to Converse and ConverseStream for any
+  Bedrock model, decodes the AWS event stream into OpenAI chunks, and
+  supports `prompt_cache` with cache points. Authentication is a Bedrock
+  API key; `top_k` and `parallel_tool_calls` are reported in
+  `X-Agent-Dropped-Params`.
 - Native Anthropic Messages API: with `api: anthropic`, agentgw translates
   OpenAI chat completions to `/v1/messages` and the response and stream
   back, so agents keep the OpenAI format. `prompt_cache: true` caches the
