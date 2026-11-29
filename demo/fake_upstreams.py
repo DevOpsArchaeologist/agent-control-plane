@@ -106,8 +106,12 @@ class Services(Base):
         self.reply({"data": [{"type": self.path.rsplit("/", 1)[-1], "confidence": 0.97}]})
 
 
+# Loopback by default; examples/docker sets 0.0.0.0 so other containers can reach it.
+HOST = os.environ.get("FAKE_UPSTREAM_HOST", "127.0.0.1")
+
+
 def serve(port, handler):
-    ThreadingHTTPServer(("127.0.0.1", port), handler).serve_forever()
+    ThreadingHTTPServer((HOST, port), handler).serve_forever()
 
 
 if __name__ == "__main__":

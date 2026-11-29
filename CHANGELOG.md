@@ -8,6 +8,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Guide and Compose example for running agentgw on a Docker host without
+  Kubernetes (`docs/run-without-kubernetes.md`, `examples/docker`), with an
+  optional stand-in model and Redis.
 - `make bench` measures the latency agentgw adds to a model call; results
   and method are in `docs/BENCHMARKS.md`.
 - Optional Redis-backed shared run state, approvals, side-effect replay and

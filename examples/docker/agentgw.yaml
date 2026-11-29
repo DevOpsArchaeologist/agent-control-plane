@@ -1,0 +1,36 @@
+# agentgw on a Docker host, without Kubernetes. See docs/run-without-kubernetes.md.
+# Change the model backend to your own vLLM, NVIDIA NIM or OpenAI-compatible
+# endpoint. The default points at the stand-in model from the "try" profile.
+listen: ":8080"
+admin_listen: "127.0.0.1:9090"   # unreachable from the host; see the guide to expose it
+
+auth:
+  mode: api_key                  # agents send "Authorization: Bearer <key>"
+
+ledger:
+  path: stdout                   # read it with: docker compose logs agentgw
+
+defaults:
+  max_steps: 50
+  max_tool_calls: 30
+  max_cost_usd: 1.00
+  max_duration: 10m
+
+agents:
+  - id: support-agent
+    api_key_env: AGENT_SUPPORT_KEY
+    allowed_models: [main]
+
+models:
+  - name: main
+    upstream_model: gpt-oss-120b
+    backends: ["http://model:18001/v1"]
+    # api_key_env: MODEL_API_KEY  # for a hosted model that needs a key
+    price_input_per_m: 0.15
+    price_output_per_m: 0.60
+
+# Shared state for more than one replica: uncomment, and start Redis with
+# the "redis" profile.
+# state:
+#   redis:
+#     url_env: AGENTGW_REDIS_URL
