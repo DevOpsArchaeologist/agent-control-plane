@@ -8,6 +8,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `make bench` measures the latency agentgw adds to a model call; results
+  and method are in `docs/BENCHMARKS.md`.
 - Optional Redis-backed shared run state, approvals, side-effect replay and
   quotas for multi-replica deployments. Request quota reservations are atomic
   across replicas; token and cost usage is recorded after completion.

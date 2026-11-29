@@ -48,6 +48,10 @@ tidy: ## Verify go.mod and go.sum are tidy
 	go mod tidy
 	git diff --exit-code go.mod go.sum
 
+.PHONY: bench
+bench: ## Measure the latency agentgw adds to a model call (see docs/BENCHMARKS.md)
+	go test -run='^$$' -bench='^BenchmarkOverhead' -benchtime=5000x -count=10 ./internal/gateway/
+
 .PHONY: fuzz
 fuzz: ## Fuzz the token verifier and tool hashing
 	go test -run='^$$' -fuzz=FuzzVerify -fuzztime=30s ./internal/authn/
