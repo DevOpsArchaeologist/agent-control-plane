@@ -137,9 +137,9 @@ These matter before you run it in production:
   controls and persistence for production Redis; availability and failover
   guarantees depend on that deployment. Request quota reservations are shared
   atomically; token and cost usage is recorded after completion, so concurrent
-  in-flight calls can exceed those quota dimensions. Rate limits remain
-  per-replica. Without Redis, run state is in memory and restarts reset live
-  budgets.
+  in-flight calls can exceed those quota dimensions. Rate limits are shared
+  too. Without Redis, run state and rate limits are in memory, per replica,
+  and restarts reset live budgets.
 - A budget can be exceeded by one call, because a model's cost is known
   only after it answers.
 - agentgw calls tools with its own credentials. Calling them as the end

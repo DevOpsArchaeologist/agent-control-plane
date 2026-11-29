@@ -26,6 +26,12 @@ wait among the rules that refused, or JSON-RPC -32008 for MCP, and a
 
 ## Consequences
 
-- Buckets are per replica until run state is shared (see COMPARISON.md).
+- With `state.redis` configured, buckets are shared: one Lua script refills,
+  checks and takes from all of a call's buckets atomically, keyed under the
+  `{ratelimits}` hash tag so they stay in one Redis Cluster slot. A bucket
+  expires once it would have refilled, which is the same as being unused.
+  Replica clocks that run behind never refill a bucket backwards. If Redis
+  cannot be reached, calls are refused with 503 `state_unavailable`, as for
+  quotas. Without Redis, buckets are per replica.
 - A single very large call can overdraw a token bucket by more than a
   minute's allowance; the next call then waits correspondingly longer.
