@@ -88,17 +88,20 @@ type Server struct {
 // New wires a gateway server.
 func New(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
 	led *ledger.Ledger, rt *router.Router, log *slog.Logger) *Server {
-	return newServer(cfg, auth, gov, led, rt, log, quota.FromConfig(cfg.Quotas, time.Now))
+	return newServer(cfg, auth, gov, led, rt, log, quota.FromConfig(cfg.Quotas, time.Now),
+		ratelimit.FromConfig(cfg.RateLimits, time.Now))
 }
 
-// NewWithRedis builds a gateway whose quota usage is shared through Redis.
+// NewWithRedis builds a gateway whose quota usage and rate limits are shared
+// through Redis.
 func NewWithRedis(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
 	led *ledger.Ledger, rt *router.Router, log *slog.Logger, client redis.UniversalClient) *Server {
-	return newServer(cfg, auth, gov, led, rt, log, quota.FromConfigRedis(cfg.Quotas, time.Now, client))
+	return newServer(cfg, auth, gov, led, rt, log, quota.FromConfigRedis(cfg.Quotas, time.Now, client),
+		ratelimit.FromConfigRedis(cfg.RateLimits, time.Now, client))
 }
 
 func newServer(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
-	led *ledger.Ledger, rt *router.Router, log *slog.Logger, quotas *quota.Tracker) *Server {
+	led *ledger.Ledger, rt *router.Router, log *slog.Logger, quotas *quota.Tracker, limits *ratelimit.Limiter) *Server {
 	s := &Server{
 		cfg: cfg, auth: auth, gov: gov, led: led, rt: rt, log: log,
 		client: &http.Client{Transport: &http.Transport{
@@ -109,12 +112,12 @@ func newServer(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Gov
 		mcp:    map[string]config.MCPServer{},
 		pins:   toolpin.FromConfig(cfg.MCPServers),
 		quotas: quotas,
+		limits: limits,
 		peers:  map[string]config.A2APeer{},
 		caches: map[string]*cache.Cache{},
 		sleep:  sleepCtx,
 	}
 	s.guards = guardrails.New(cfg.Guardrails.Checks, s.client)
-	s.limits = ratelimit.FromConfig(cfg.RateLimits, time.Now)
 	if w := cfg.Alerts.Webhook; w != nil {
 		s.notifier = alert.NewNotifier(w.URL, w.AuthHeaderEnv, w.Timeout.Duration, s.client)
 	}
@@ -409,7 +412,13 @@ func (s *Server) Quotas() *quota.Tracker { return s.quotas }
 // returns true.
 func (s *Server) overQuota(w http.ResponseWriter, c *call, target string, rpcID json.RawMessage) bool {
 	var lim *ratelimit.Limited
-	if errors.As(s.limits.Allow(c.rc.AgentID, c.rc.UserID), &lim) {
+	limitErr := s.limits.Allow(c.rc.AgentID, c.rc.UserID)
+	if limitErr != nil && !errors.As(limitErr, &lim) {
+		s.log.Error("check rate limits", "err", limitErr, "run_id", c.rc.RunID)
+		httpError(w, http.StatusServiceUnavailable, "state_unavailable", "rate limit state cannot be accessed")
+		return true
+	}
+	if lim != nil {
 		detail := map[string]any{"rate_limit": lim.Rule, "kind": lim.Kind, "retry_after_ms": lim.RetryAfter.Milliseconds()}
 		if s.deny(w, c, "rate_limits", ledger.Event{Type: ledger.RateLimited, Target: target, Reason: lim.Error(), Detail: detail}) {
 			retry := max(int(math.Ceil(lim.RetryAfter.Seconds())), 1)
