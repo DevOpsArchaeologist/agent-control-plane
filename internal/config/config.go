@@ -363,6 +363,13 @@ type Model struct {
 	Discovery     *Discovery `yaml:"discovery"`
 	Affinity      string     `yaml:"affinity"` // "run" (default) or "none"
 	APIKeyEnv     string     `yaml:"api_key_env"`
+	// API is the backend protocol: "openai" (the default) for OpenAI-compatible
+	// Chat Completions, or "anthropic" for the Anthropic Messages API, which
+	// agentgw translates to and from so agents keep the OpenAI format.
+	API string `yaml:"api"`
+	// PromptCache asks an anthropic model to cache the system prompt and the
+	// conversation so far, so each turn of an agent loop rereads it cheaply.
+	PromptCache bool `yaml:"prompt_cache"`
 	// APIKeyHeader names the header that carries the API key. Empty or
 	// Authorization sends "Authorization: Bearer <key>"; any other name,
 	// such as api-key for Azure OpenAI, carries the bare key.
@@ -387,6 +394,10 @@ type Model struct {
 	Summarizer      string  `yaml:"summarizer"`
 	PriceInputPerM  float64 `yaml:"price_input_per_m"`
 	PriceOutputPerM float64 `yaml:"price_output_per_m"`
+	// Prompt cache prices per million tokens. Zero means 0.1x input for
+	// reads and 1.25x input for writes; set them to the provider's prices.
+	PriceCacheReadPerM  float64 `yaml:"price_cache_read_per_m"`
+	PriceCacheWritePerM float64 `yaml:"price_cache_write_per_m"`
 	// Targets makes this name a routed model: each run goes to one of the
 	// targets, chosen by weight, and stays there. A routed model has no
 	// backends of its own.
@@ -641,6 +652,15 @@ func (c *Config) validate() error {
 		}
 		if err := m.validateHeaders(); err != nil {
 			return err
+		}
+		if m.API != "" && m.API != "openai" && m.API != "anthropic" {
+			return fmt.Errorf("model %q: api must be openai or anthropic", m.Name)
+		}
+		if m.PromptCache && m.API != "anthropic" {
+			return fmt.Errorf("model %q: prompt_cache needs api: anthropic", m.Name)
+		}
+		if m.PriceCacheReadPerM < 0 || m.PriceCacheWritePerM < 0 {
+			return fmt.Errorf("model %q: cache prices must not be negative", m.Name)
 		}
 	}
 	if err := c.validateTargets(); err != nil {

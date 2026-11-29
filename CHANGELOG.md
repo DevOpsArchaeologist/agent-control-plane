@@ -8,6 +8,15 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Native Anthropic Messages API: with `api: anthropic`, agentgw translates
+  OpenAI chat completions to `/v1/messages` and the response and stream
+  back, so agents keep the OpenAI format. `prompt_cache: true` caches the
+  system prompt and the conversation; cache reads and writes are priced
+  with `price_cache_read_per_m` and `price_cache_write_per_m` and recorded
+  in the ledger. `temperature`, `top_p` and `top_k` are left out and
+  reported in `X-Agent-Dropped-Params`.
+- Anthropic context-length errors now report their token limit, so
+  trimming can use it.
 - Hosted model providers through their OpenAI-compatible endpoints:
   `api_key_header` sends the key in another header (such as Azure's
   `api-key`), and `headers` adds non-secret headers (such as

@@ -146,7 +146,7 @@ func TestContextOverflowDetection(t *testing.T) {
 	}{
 		{400, `{"message":"This model's maximum context length is 8192 tokens."}`, true, 8192},
 		{400, `{"error":{"code":"context_length_exceeded"}}`, true, 0},
-		{400, `{"error":{"message":"prompt is too long: 210000 tokens > 200000 maximum"}}`, true, 0},
+		{400, `{"error":{"message":"prompt is too long: 210000 tokens > 200000 maximum"}}`, true, 200000},
 		{400, `{"error":{"message":"temperature must be <= 2"}}`, false, 0},
 		{500, `{"message":"maximum context length is 10"}`, false, 0},
 	}

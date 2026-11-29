@@ -184,8 +184,11 @@ func TestModelURL(t *testing.T) {
 		"https://api.anthropic.com/v1/":         "https://api.anthropic.com/v1/chat/completions",
 		"https://r.openai.azure.com/openai/v1/": "https://r.openai.azure.com/openai/v1/chat/completions",
 	} {
-		if got := modelURL(in); got != want || strings.Contains(got[strings.Index(got, "://")+3:], "//") {
+		if got := modelURL(config.Model{}, in); got != want || strings.Contains(got[strings.Index(got, "://")+3:], "//") {
 			t.Errorf("modelURL(%q) = %q, want %q", in, got, want)
 		}
+	}
+	if got := modelURL(config.Model{API: "anthropic"}, "https://api.anthropic.com/v1/"); got != "https://api.anthropic.com/v1/messages" {
+		t.Errorf("anthropic models use the Messages endpoint, got %q", got)
 	}
 }

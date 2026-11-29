@@ -8,8 +8,9 @@ page shows the configuration for each and what their compatibility layers
 do not support.
 
 Each provider's layer is a translation of its native API, with gaps. For
-features a layer does not carry, such as Anthropic prompt caching, a
-native adapter in agentgw is on the roadmap.
+Anthropic, agentgw also speaks the native Messages API, which keeps
+prompt caching and the full feature set; a native Bedrock adapter is on
+the roadmap.
 
 ## How a provider model is configured
 
@@ -27,9 +28,67 @@ Every provider uses the same model fields:
 
 ## Anthropic
 
+agentgw can call Anthropic two ways. Use the native Messages API for
+production; the compatibility endpoint is a quick way to try a model.
+
+### Native Messages API (recommended)
+
 ```yaml
 models:
   - name: claude
+    upstream_model: claude-opus-5-5
+    api: anthropic
+    prompt_cache: true
+    backends: ["https://api.anthropic.com/v1"]
+    api_key_env: ANTHROPIC_API_KEY
+    external: true
+    price_input_per_m: 4
+    price_output_per_m: 20
+    price_cache_read_per_m: 0.20
+    price_cache_write_per_m: 5     # 1.25x input, for the 5-minute cache
+```
+
+With `api: anthropic`, agents still send OpenAI chat completions. agentgw
+translates each request to `POST /v1/messages` (API version `2026-10-21`,
+key in `x-api-key`), and the response and stream back to the OpenAI
+format, so run budgets, guardrails, the response cache and the ledger work
+as for any model.
+
+- **Prompt caching.** `prompt_cache: true` caches the system prompt and
+  the conversation so far, so each turn of an agent loop rereads it at
+  the cache price. The ledger records `cache_read_tokens` and
+  `cache_write_tokens`, and the cost uses `price_cache_read_per_m` and
+  `price_cache_write_per_m`. Without them, reads default to 0.1x and
+  writes to 1.25x the input price; set them to your model's prices, since
+  reads on Claude Opus 5.5 are 0.05x.
+- **What is translated.** System and developer messages become the system
+  prompt. Tool calls, tool results (parallel results go in one message),
+  images (base64 data URLs and plain URLs), `tools`, `tool_choice`,
+  `parallel_tool_calls`, `stop`, `max_tokens` / `max_completion_tokens`,
+  `reasoning_effort` (as effort) and a `json_schema` `response_format`
+  (as structured output) all map across. `strict` on a tool is kept.
+  Anthropic-native `thinking` and `output_config` fields sent by the agent
+  are passed through.
+- **Dropped:** `temperature`, `top_p` and `top_k`, because API version
+  `2026-10-21` rejects them on every model. agentgw leaves them out, lists
+  them in the `X-Agent-Dropped-Params` response header and records them
+  as `dropped_params` in the ledger.
+- **Refused with a 400:** `n` other than 1, a `response_format` other
+  than `json_schema` or `text`, audio or file content, and non-function
+  tools.
+- **Defaults:** the Messages API needs `max_tokens`, so agentgw sends
+  16,000, or 64,000 when streaming, if the agent sets none.
+- **Not returned:** thinking, which the OpenAI format has no place for.
+  Finish reasons map as `end_turn` to `stop`, `max_tokens` to `length`,
+  `tool_use` to `tool_calls` and `refusal` to `content_filter`.
+- A context-length error from Anthropic is recognized, including its
+  token limit, so `context_overflow` trimming and fallback work.
+
+### OpenAI-compatible endpoint
+
+```yaml
+models:
+  - name: claude-compat
     upstream_model: claude-opus-5-5
     backends: ["https://api.anthropic.com/v1/"]
     api_key_env: ANTHROPIC_API_KEY
@@ -40,29 +99,16 @@ models:
     price_output_per_m: 20
 ```
 
-Anthropic describes its OpenAI SDK compatibility layer as meant for
-testing and comparing models, not as a long-term production path. Through
-it:
+Anthropic describes this compatibility layer as meant for testing and
+comparing models, not as a long-term production path. Through it, prompt
+caching is not available, `strict` on tools is ignored, thinking is not
+returned, `n` must be 1 and `response_format` accepts only `json_schema`
+with `strict: true`. Most other unsupported fields are silently ignored.
 
-- Token usage is reported, so agentgw counts cost and tokens as usual,
-  including when streaming.
-- Tool calls and streaming work.
-- **Prompt caching is not available**, which matters for cost on long
-  agent conversations.
-- `strict` on tools is ignored, so tool arguments are not guaranteed to
-  match the schema.
-- Thinking is not returned in the response.
-- `n` must be 1, and `response_format` accepts only `json_schema` with
-  `strict: true`. Other values return a 400, which agentgw passes to the
-  agent unchanged.
-- Most other unsupported fields are silently ignored.
-
-Use it to bring Claude models under agentgw's controls now. For
-production traffic that needs prompt caching or the full feature set, use
-the native adapter once it lands, or call the Anthropic API directly for
-those workloads.
-
-Source: Anthropic's [OpenAI SDK compatibility](https://platform.claude.com/docs/en/api/openai-sdk) page.
+Sources: Anthropic's [Messages API](https://platform.claude.com/docs/en/api/messages),
+[prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching),
+[API version 2026-10-21](https://platform.claude.com/docs/en/api/migration-2026-10-21) and
+[OpenAI SDK compatibility](https://platform.claude.com/docs/en/api/openai-sdk) pages.
 
 ## Google Gemini
 
@@ -132,7 +178,8 @@ Source: Microsoft's [API version lifecycle](https://learn.microsoft.com/azure/fo
 ## What was tested
 
 agentgw's tests run stand-in servers that accept a request only with the
-provider's path and key header: a bearer key and workspace header on a
+provider's path and key header: the Messages API with `x-api-key` and the
+API version, in regular and streaming form (native Anthropic), a bearer key and workspace header on a
 base URL ending in a slash (Anthropic), and an `api-key` header (Azure).
 They also check that external models never receive run, agent or user
 IDs. These tests do not call the real providers; try each provider with
