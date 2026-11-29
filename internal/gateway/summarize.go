@@ -88,7 +88,7 @@ func (s *Server) summarize(ctx context.Context, cc *chatCall, sm config.Model, m
 		},
 	})
 	for _, backend := range s.rt.Candidates(sm.Name, cc.rc.RunID) {
-		status, out, err := s.postJSON(ctx, cc, sm, backend+"/chat/completions", body)
+		status, out, err := s.postJSON(ctx, cc, sm, modelURL(backend), body)
 		if err != nil || status >= 500 || status == http.StatusTooManyRequests {
 			s.rt.MarkDown(sm.Name, backend)
 			continue
@@ -163,10 +163,7 @@ func (s *Server) postJSON(ctx context.Context, cc *chatCall, m config.Model, url
 		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if key := envHeader(m.APIKeyEnv); key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
-	cc.rc.Propagate(req.Header)
+	setModelHeaders(req.Header, m, cc.rc)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return 0, nil, err

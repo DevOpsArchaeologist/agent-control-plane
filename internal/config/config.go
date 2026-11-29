@@ -363,9 +363,18 @@ type Model struct {
 	Discovery     *Discovery `yaml:"discovery"`
 	Affinity      string     `yaml:"affinity"` // "run" (default) or "none"
 	APIKeyEnv     string     `yaml:"api_key_env"`
-	Fallback      string     `yaml:"fallback"`
-	Timeout       Duration   `yaml:"timeout"`
-	External      bool       `yaml:"external"`
+	// APIKeyHeader names the header that carries the API key. Empty or
+	// Authorization sends "Authorization: Bearer <key>"; any other name,
+	// such as api-key for Azure OpenAI, carries the bare key.
+	APIKeyHeader string `yaml:"api_key_header"`
+	// Headers are extra, non-secret headers sent to every backend of the
+	// model, such as anthropic-workspace-id. Secrets belong in api_key_env.
+	Headers  map[string]string `yaml:"headers"`
+	Fallback string            `yaml:"fallback"`
+	Timeout  Duration          `yaml:"timeout"`
+	// External marks a model hosted outside the trust boundary: prompts are
+	// PII-redacted and run, agent and user IDs are not sent to it.
+	External bool `yaml:"external"`
 	// ContextWindow is the model's context size in tokens (0 = unknown;
 	// the gateway then relies on the backend's error).
 	ContextWindow int `yaml:"context_window"`
@@ -629,6 +638,9 @@ func (c *Config) validate() error {
 		}
 		if m.ContextWindow < 0 {
 			return fmt.Errorf("model %q: context_window must not be negative", m.Name)
+		}
+		if err := m.validateHeaders(); err != nil {
+			return err
 		}
 	}
 	if err := c.validateTargets(); err != nil {
@@ -1040,6 +1052,38 @@ func (c *Config) validateControls() error {
 	}
 	if o := c.Ledger.OTLP; o != nil && !httpURL(o.Endpoint) {
 		return fmt.Errorf("ledger.otlp.endpoint must be an http or https URL")
+	}
+	return nil
+}
+
+var headerName = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_|~-]+$`)
+
+// reservedModelHeaders are set by the gateway itself and cannot be
+// configured; X-Agent-* headers are reserved too.
+var reservedModelHeaders = []string{"Accept", "Authorization", "Connection", "Content-Length",
+	"Content-Type", "Host", "Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}
+
+func reservedHeader(name string) bool {
+	return slices.ContainsFunc(reservedModelHeaders, func(r string) bool { return strings.EqualFold(r, name) }) ||
+		strings.HasPrefix(strings.ToLower(name), "x-agent-")
+}
+
+func (m Model) validateHeaders() error {
+	if h := m.APIKeyHeader; h != "" && !strings.EqualFold(h, "Authorization") {
+		if !headerName.MatchString(h) || reservedHeader(h) {
+			return fmt.Errorf("model %q: api_key_header %q is not a usable header name", m.Name, h)
+		}
+	}
+	for k, v := range m.Headers {
+		if !headerName.MatchString(k) || reservedHeader(k) {
+			return fmt.Errorf("model %q: header %q cannot be set in headers", m.Name, k)
+		}
+		if m.APIKeyHeader != "" && strings.EqualFold(k, m.APIKeyHeader) {
+			return fmt.Errorf("model %q: header %q carries the API key; set it with api_key_env", m.Name, k)
+		}
+		if strings.ContainsAny(v, "\r\n") {
+			return fmt.Errorf("model %q: header %q value must be one line", m.Name, k)
+		}
 	}
 	return nil
 }

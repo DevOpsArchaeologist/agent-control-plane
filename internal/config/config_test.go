@@ -437,3 +437,35 @@ func TestRedisStateConfigRequiresURLFromEnvironment(t *testing.T) {
 		t.Fatal("Redis configuration without url_env must be rejected")
 	}
 }
+
+func TestModelHeadersConfig(t *testing.T) {
+	c, err := Parse([]byte(twoModels + `, {name: azure, backends: ["https://r.openai.azure.com/openai/v1/"], api_key_env: AZ, api_key_header: api-key, headers: {x-ms-client-request-id: agentgw}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := c.Models[len(c.Models)-1]
+	if m.APIKeyHeader != "api-key" || m.Headers["x-ms-client-request-id"] != "agentgw" {
+		t.Fatalf("model headers: %+v", m)
+	}
+	if _, err := Parse([]byte(twoModels + `, {name: x, backends: ["http://x"], api_key_header: Authorization}]}`)); err != nil {
+		t.Fatalf("Authorization is the default key header: %v", err)
+	}
+}
+
+func TestModelHeadersValidation(t *testing.T) {
+	cases := map[string]string{
+		`header "Authorization" cannot be set`: `, {name: x, backends: ["http://x"], headers: {Authorization: "Bearer k"}}]}`,
+		`header "X-Agent-User" cannot be set`:  `, {name: x, backends: ["http://x"], headers: {X-Agent-User: alice}}]}`,
+		`header "content-type" cannot be set`:  `, {name: x, backends: ["http://x"], headers: {content-type: text/plain}}]}`,
+		`header "bad name" cannot be set`:      `, {name: x, backends: ["http://x"], headers: {"bad name": v}}]}`,
+		"value must be one line":               `, {name: x, backends: ["http://x"], headers: {x-a: "one\ntwo"}}]}`,
+		`api_key_header "x-agent-id" is not`:   `, {name: x, backends: ["http://x"], api_key_header: x-agent-id}]}`,
+		`api_key_header "a b" is not`:          `, {name: x, backends: ["http://x"], api_key_header: "a b"}]}`,
+		`header "API-Key" carries the API key`: `, {name: x, backends: ["http://x"], api_key_header: api-key, headers: {API-Key: k}}]}`,
+	}
+	for want, y := range cases {
+		if _, err := Parse([]byte(twoModels + y)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+}

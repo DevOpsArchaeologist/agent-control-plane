@@ -153,6 +153,7 @@ These matter before you run it in production:
 - [Architecture](docs/architecture/): where agentgw fits on EKS, with C4 diagrams
 - [Design decisions](docs/adr/)
 - [Naming standard](docs/NAMING.md): the terms, wire names and conventions used everywhere
+- [Model providers](docs/model-providers.md): Anthropic, Gemini, Bedrock and Azure OpenAI through their OpenAI-compatible endpoints
 - [Benchmarks](docs/BENCHMARKS.md): the latency agentgw adds to a model call, and how to measure it
 - [Helm chart](charts/agentgw/)
 - [Run without Kubernetes](docs/run-without-kubernetes.md): one container on a Docker host, with a stand-in model to try it
