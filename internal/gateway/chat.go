@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -31,10 +32,27 @@ const HeaderContextTrimmed = "X-Agent-Context-Trimmed"
 type usage struct {
 	PromptTokens     int64 `json:"prompt_tokens"`
 	CompletionTokens int64 `json:"completion_tokens"`
+	// Parts of PromptTokens written to or read from a prompt cache.
+	CacheWriteTokens int64 `json:"-"`
+	CacheReadTokens  int64 `json:"-"`
 }
 
+// cost prices a call. Cached prompt tokens use the cache prices, which
+// default to 1.25x input for writes and 0.1x input for reads.
 func cost(m config.Model, u usage) float64 {
-	return float64(u.PromptTokens)*m.PriceInputPerM/1e6 + float64(u.CompletionTokens)*m.PriceOutputPerM/1e6
+	uncached := u.PromptTokens - u.CacheWriteTokens - u.CacheReadTokens
+	usd := float64(uncached)*m.PriceInputPerM/1e6 + float64(u.CompletionTokens)*m.PriceOutputPerM/1e6
+	if u.CacheWriteTokens > 0 || u.CacheReadTokens > 0 {
+		write, read := m.PriceCacheWritePerM, m.PriceCacheReadPerM
+		if write == 0 {
+			write = 1.25 * m.PriceInputPerM
+		}
+		if read == 0 {
+			read = 0.1 * m.PriceInputPerM
+		}
+		usd += float64(u.CacheWriteTokens)*write/1e6 + float64(u.CacheReadTokens)*read/1e6
+	}
+	return usd
 }
 
 // handleModels lists the logical models the agent may use.
@@ -222,11 +240,18 @@ func (s *Server) chatModel(w http.ResponseWriter, ctx context.Context, cc *chatC
 				continue
 			}
 			usd := cost(mm, res.usage)
+			detail := cc.detail(mm.Name, round, false)
+			if extra := callDetail(res); len(extra) > 0 {
+				if detail == nil {
+					detail = map[string]any{}
+				}
+				maps.Copy(detail, extra)
+			}
 			s.record(cc.call, ledger.Event{
 				Type: ledger.LLMCall, Step: cc.step, Target: mm.Name, Backend: backend, Fingerprint: cc.fp,
 				TokensIn: res.usage.PromptTokens, TokensOut: res.usage.CompletionTokens, CostUSD: usd,
 				LatencyMS: time.Since(cc.start).Milliseconds(), Status: strconv.Itoa(res.status),
-				Detail: cc.detail(mm.Name, round, false),
+				Detail: detail,
 			})
 			s.complete(cc.call, governor.Usage{
 				TokensIn: res.usage.PromptTokens, TokensOut: res.usage.CompletionTokens, CostUSD: usd,
@@ -339,6 +364,20 @@ func (cc *chatCall) detail(served string, retries int, cacheHit bool) map[string
 	return d
 }
 
+// callDetail is what a model call adds to its ledger event: request fields
+// the backend's API could not take, and prompt cache use.
+func callDetail(res chatResult) map[string]any {
+	d := map[string]any{}
+	if len(res.dropped) > 0 {
+		d["dropped_params"] = res.dropped
+	}
+	if res.usage.CacheReadTokens > 0 || res.usage.CacheWriteTokens > 0 {
+		d["cache_read_tokens"] = res.usage.CacheReadTokens
+		d["cache_write_tokens"] = res.usage.CacheWriteTokens
+	}
+	return d
+}
+
 // complete reports usage to the governor and records a halt if a budget
 // was crossed.
 func (s *Server) complete(c *call, u governor.Usage, failed bool) {
@@ -386,6 +425,8 @@ type chatResult struct {
 	retryAfter time.Duration
 	// body is the full non-streaming response that was relayed, if any.
 	body []byte
+	// dropped lists request fields the backend's API cannot take.
+	dropped []string
 }
 
 // tryChat sends the request to one backend. Unless done is set, nothing
@@ -394,7 +435,24 @@ func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, cc *chatCal
 	backend string, body []byte) chatResult {
 	ctx, cancel := context.WithTimeout(ctx, m.Timeout.Duration)
 	defer cancel()
-	out, err := http.NewRequestWithContext(ctx, http.MethodPost, modelURL(backend), bytes.NewReader(body))
+	var dropped []string
+	if m.API == "anthropic" {
+		translated, d, err := toAnthropic(body, m)
+		if err != nil {
+			msg := "the request cannot be translated for an Anthropic model"
+			var ue *unsupportedError
+			if errors.As(err, &ue) {
+				msg = ue.msg
+			}
+			httpError(w, http.StatusBadRequest, "invalid_request", msg)
+			return chatResult{done: true, status: http.StatusBadRequest}
+		}
+		body, dropped = translated, d
+		if len(dropped) > 0 {
+			w.Header().Set(HeaderDroppedParams, strings.Join(dropped, ","))
+		}
+	}
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, modelURL(m, backend), bytes.NewReader(body))
 	if err != nil {
 		return chatResult{}
 	}
@@ -432,13 +490,28 @@ func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, cc *chatCal
 	if cc.streaming {
 		copyResponseHeaders(w.Header(), resp.Header)
 		w.WriteHeader(resp.StatusCode)
+		if m.API == "anthropic" {
+			return chatResult{done: true, usage: relayAnthropicSSE(w, resp.Body), status: resp.StatusCode, dropped: dropped}
+		}
 		return chatResult{done: true, usage: relaySSE(w, resp.Body), status: resp.StatusCode}
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxBufferedResp))
 	var parsed struct {
 		Usage usage `json:"usage"`
 	}
-	_ = json.Unmarshal(b, &parsed)
+	if m.API == "anthropic" {
+		translated, u, err := fromAnthropic(b)
+		if err != nil {
+			s.log.Warn("unreadable Anthropic response", "model", m.Name, "backend", backend, "err", err)
+			httpError(w, http.StatusBadGateway, "upstream_invalid_response", "the model returned a response agentgw could not read")
+			return chatResult{done: true, status: http.StatusBadGateway}
+		}
+		b, parsed.Usage = translated, u
+		resp.Header.Del("Content-Type")
+		resp.Header.Set("Content-Type", "application/json")
+	} else {
+		_ = json.Unmarshal(b, &parsed)
+	}
 	// Output checks need the whole response, so they run on non-streaming
 	// calls only. A withheld response was still paid for.
 	if v := s.guard(ctx, w, cc.call, guardrails.LLMOutput, cc.step, m.Name, func() string { return guardrails.ChatOutputText(b) }); v != nil {
@@ -448,7 +521,7 @@ func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, cc *chatCal
 	copyResponseHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(b)
-	return chatResult{done: true, usage: parsed.Usage, status: resp.StatusCode, body: b}
+	return chatResult{done: true, usage: parsed.Usage, status: resp.StatusCode, body: b, dropped: dropped}
 }
 
 // relaySSE streams server-sent events to the client and extracts the usage

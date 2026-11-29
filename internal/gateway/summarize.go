@@ -88,7 +88,7 @@ func (s *Server) summarize(ctx context.Context, cc *chatCall, sm config.Model, m
 		},
 	})
 	for _, backend := range s.rt.Candidates(sm.Name, cc.rc.RunID) {
-		status, out, err := s.postJSON(ctx, cc, sm, modelURL(backend), body)
+		status, out, err := s.postJSON(ctx, cc, sm, modelURL(sm, backend), body)
 		if err != nil || status >= 500 || status == http.StatusTooManyRequests {
 			s.rt.MarkDown(sm.Name, backend)
 			continue
@@ -158,6 +158,13 @@ func summaryNote(n int, summary string, reserve int) map[string]any {
 func (s *Server) postJSON(ctx context.Context, cc *chatCall, m config.Model, url string, body []byte) (int, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, m.Timeout.Duration)
 	defer cancel()
+	if m.API == "anthropic" {
+		translated, _, err := toAnthropic(body, m)
+		if err != nil {
+			return 0, nil, err
+		}
+		body = translated
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, err
@@ -170,5 +177,8 @@ func (s *Server) postJSON(ctx context.Context, cc *chatCall, m config.Model, url
 	}
 	defer resp.Body.Close()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, maxBufferedResp))
+	if err == nil && m.API == "anthropic" && resp.StatusCode < 400 {
+		out, _, err = fromAnthropic(out)
+	}
 	return resp.StatusCode, out, err
 }

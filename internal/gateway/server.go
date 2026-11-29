@@ -50,6 +50,9 @@ const (
 	HeaderDedup = "X-Agent-Dedup"
 	// HeaderCache is "hit" or "miss" on models with a response cache.
 	HeaderCache = "X-Agent-Cache"
+	// HeaderDroppedParams lists request fields the model's API cannot take
+	// and agentgw left out, such as temperature for an Anthropic model.
+	HeaderDroppedParams = "X-Agent-Dropped-Params"
 	// HeaderWouldDeny lists the audit-only areas that would have refused
 	// the call, such as "policy, guardrails".
 	HeaderWouldDeny = "X-Agent-Would-Deny"

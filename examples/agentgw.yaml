@@ -167,7 +167,9 @@ models:
     external: true             # PII is redacted, and run, agent and user IDs are not sent
     # Other hosted providers work the same way through their OpenAI-
     # compatible endpoints; see docs/model-providers.md. For example, Azure
-    # OpenAI takes the key in another header: api_key_header: api-key
+    # OpenAI takes the key in another header: api_key_header: api-key.
+    # Anthropic models can use the native API with prompt caching:
+    # api: anthropic, prompt_cache: true
     context_window: 400000
     affinity: none
     # One public endpoint, so retry rate limits and 5xx with backoff.

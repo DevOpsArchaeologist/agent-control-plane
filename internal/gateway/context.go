@@ -24,7 +24,7 @@ import (
 const charsPerToken = 3
 
 var (
-	reMaxContext    = regexp.MustCompile(`(?i)maximum context length is (\d+)`)
+	reMaxContext    = regexp.MustCompile(`(?i)maximum context length is (\d+)|> (\d+) maximum`)
 	overflowMarkers = []string{
 		"context_length_exceeded", "maximum context length", "context window",
 		"prompt is too long", "input is too long", "too many tokens",
@@ -52,7 +52,11 @@ func contextOverflow(status int, body []byte) (bool, int) {
 	}
 	limit := 0
 	if m := reMaxContext.FindSubmatch(body); m != nil {
-		limit, _ = strconv.Atoi(string(m[1]))
+		n := m[1]
+		if len(n) == 0 {
+			n = m[2] // Anthropic: "prompt is too long: 210000 tokens > 200000 maximum"
+		}
+		limit, _ = strconv.Atoi(string(n))
 	}
 	return true, limit
 }

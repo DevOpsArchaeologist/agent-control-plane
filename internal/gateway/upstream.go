@@ -11,10 +11,15 @@ import (
 	"agentgw/internal/runctx"
 )
 
-// modelURL joins a backend base URL and the chat completions path. Base
-// URLs may end in a slash, as provider docs often write them.
-func modelURL(backend string) string {
-	return strings.TrimRight(backend, "/") + "/chat/completions"
+// modelURL joins a backend base URL and the model's endpoint path: Chat
+// Completions, or Messages for api: anthropic. Base URLs may end in a
+// slash, as provider docs often write them.
+func modelURL(m config.Model, backend string) string {
+	path := "/chat/completions"
+	if m.API == "anthropic" {
+		path = "/messages"
+	}
+	return strings.TrimRight(backend, "/") + path
 }
 
 // setModelHeaders adds a model's extra headers, its API key and the run
@@ -24,10 +29,16 @@ func setModelHeaders(h http.Header, m config.Model, rc runctx.Context) {
 	for k, v := range m.Headers {
 		h.Set(k, v)
 	}
+	if m.API == "anthropic" {
+		h.Set("anthropic-version", anthropicVersion)
+	}
 	if key := envHeader(m.APIKeyEnv); key != "" {
-		if m.APIKeyHeader == "" || strings.EqualFold(m.APIKeyHeader, "Authorization") {
+		switch {
+		case m.API == "anthropic" && m.APIKeyHeader == "":
+			h.Set("x-api-key", key)
+		case m.APIKeyHeader == "" || strings.EqualFold(m.APIKeyHeader, "Authorization"):
 			h.Set("Authorization", "Bearer "+key)
-		} else {
+		default:
 			h.Set(m.APIKeyHeader, key)
 		}
 	}
