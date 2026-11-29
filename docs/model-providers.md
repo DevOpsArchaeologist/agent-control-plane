@@ -180,10 +180,56 @@ ARNs work.
 - **Not returned:** reasoning content. Finish reasons map as `end_turn` to
   `stop`, `max_tokens` to `length`, `tool_use` to `tool_calls`, and
   `guardrail_intervened` and `content_filtered` to `content_filter`.
-- **Authentication** is a Bedrock API key sent as a bearer token. Signing
-  requests with IAM credentials (SigV4), such as an EKS pod's
-  service-account role, is not supported yet. agentgw sends a static key,
-  so a short-term key needs rotating in the environment before it expires.
+- **Authentication** is either a Bedrock API key in `api_key_env`, sent
+  as a bearer token, or AWS credentials with `aws_auth: sigv4`; see the
+  next section.
+
+### Signing with AWS credentials
+
+```yaml
+models:
+  - name: bedrock-claude
+    upstream_model: us.anthropic.claude-opus-5-5
+    api: bedrock
+    aws_auth: sigv4                 # instead of api_key_env
+    # aws_region: us-east-1         # read from the backend host when unset
+    backends: ["https://bedrock-runtime.us-east-1.amazonaws.com"]
+    external: true
+```
+
+With `aws_auth: sigv4`, agentgw signs each request with AWS Signature
+Version 4. It finds credentials the way AWS SDKs do, in this order:
+
+1. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with
+   `AWS_SESSION_TOKEN` for temporary keys.
+2. An EKS service-account role (IRSA): `AWS_ROLE_ARN` and
+   `AWS_WEB_IDENTITY_TOKEN_FILE`, which EKS sets when the service account
+   is annotated with `eks.amazonaws.com/role-arn`. agentgw exchanges the
+   token through STS `AssumeRoleWithWebIdentity`, using the regional STS
+   endpoint when `AWS_REGION` is set.
+3. EKS Pod Identity or an ECS task role: `AWS_CONTAINER_CREDENTIALS_FULL_URI`
+   (or `_RELATIVE_URI`) with its authorization token.
+
+Temporary credentials are cached and renewed five minutes before they
+expire, and the rotated token file is read again on each renewal. If no
+credentials are found or AWS refuses them, the agent gets 503
+`credentials_unavailable` and the reason is logged. EC2 instance profiles
+are not read.
+
+On EKS with the Helm chart, give agentgw's service account a role that
+allows `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`
+on the models it uses:
+
+```yaml
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/agentgw-bedrock
+```
+
+For EKS Pod Identity, create a pod identity association for the service
+account instead; no annotation is needed. The chart turns off the default
+service-account token, which does not affect either method: EKS mounts its
+own token for them.
 
 ### OpenAI-compatible endpoint
 

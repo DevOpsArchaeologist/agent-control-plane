@@ -4,10 +4,13 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
+	"agentgw/internal/awsauth"
 	"agentgw/internal/config"
 	"agentgw/internal/runctx"
 )
@@ -91,4 +94,18 @@ func setModelHeaders(h http.Header, m config.Model, rc runctx.Context) {
 	}
 	rc.Propagate(h)
 	h.Set(runctx.HeaderAgentID, rc.AgentID)
+}
+
+// signModelRequest signs a request to a model with aws_auth: sigv4 using
+// the process's AWS credentials. Call it after every header is set.
+func (s *Server) signModelRequest(ctx context.Context, req *http.Request, m config.Model, backend string, body []byte) error {
+	if m.AWSAuth != "sigv4" {
+		return nil
+	}
+	c, err := s.aws.Retrieve(ctx)
+	if err != nil {
+		return err
+	}
+	awsauth.Sign(req, body, c, m.SigningRegion(backend), "bedrock", time.Now())
+	return nil
 }

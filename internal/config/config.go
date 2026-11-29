@@ -368,6 +368,13 @@ type Model struct {
 	// "bedrock" for the Amazon Bedrock Converse API. agentgw translates to and
 	// from the native APIs, so agents keep the OpenAI format.
 	API string `yaml:"api"`
+	// AWSAuth set to "sigv4" signs requests to a bedrock model with AWS
+	// credentials (environment keys, an EKS service-account role or EKS Pod
+	// Identity) instead of sending api_key_env as a bearer token.
+	AWSAuth string `yaml:"aws_auth"`
+	// AWSRegion is the signing region. Empty reads it from the backend host,
+	// such as bedrock-runtime.us-east-1.amazonaws.com.
+	AWSRegion string `yaml:"aws_region"`
 	// PromptCache asks an anthropic or bedrock model to cache the system
 	// prompt and the conversation so far, so each turn of an agent loop
 	// rereads it cheaply.
@@ -663,6 +670,9 @@ func (c *Config) validate() error {
 		}
 		if m.PriceCacheReadPerM < 0 || m.PriceCacheWritePerM < 0 {
 			return fmt.Errorf("model %q: cache prices must not be negative", m.Name)
+		}
+		if err := m.validateAWSAuth(); err != nil {
+			return err
 		}
 	}
 	if err := c.validateTargets(); err != nil {
@@ -1105,6 +1115,53 @@ func (m Model) validateHeaders() error {
 		}
 		if strings.ContainsAny(v, "\r\n") {
 			return fmt.Errorf("model %q: header %q value must be one line", m.Name, k)
+		}
+	}
+	return nil
+}
+
+var reBedrockRegion = regexp.MustCompile(`(?:^|\.)bedrock-runtime(?:-fips)?\.([a-z]{2}(?:-[a-z]+)+-\d+)\.`)
+
+// SigningRegion is the AWS region to sign requests to backend with.
+func (m Model) SigningRegion(backend string) string {
+	if m.AWSRegion != "" {
+		return m.AWSRegion
+	}
+	u, err := url.Parse(backend)
+	if err != nil {
+		return ""
+	}
+	if r := reBedrockRegion.FindStringSubmatch(u.Hostname()); r != nil {
+		return r[1]
+	}
+	return ""
+}
+
+func (m Model) validateAWSAuth() error {
+	switch m.AWSAuth {
+	case "":
+		if m.AWSRegion != "" {
+			return fmt.Errorf("model %q: aws_region needs aws_auth: sigv4", m.Name)
+		}
+		return nil
+	case "sigv4":
+	default:
+		return fmt.Errorf("model %q: aws_auth must be sigv4", m.Name)
+	}
+	if m.API != "bedrock" {
+		return fmt.Errorf("model %q: aws_auth needs api: bedrock", m.Name)
+	}
+	if m.APIKeyEnv != "" {
+		return fmt.Errorf("model %q: use api_key_env or aws_auth, not both", m.Name)
+	}
+	if m.AWSRegion == "" {
+		if m.Discovery != nil {
+			return fmt.Errorf("model %q: set aws_region; it cannot be read from discovered backends", m.Name)
+		}
+		for _, b := range m.Backends {
+			if m.SigningRegion(b) == "" {
+				return fmt.Errorf("model %q: set aws_region; it cannot be read from backend %q", m.Name, b)
+			}
 		}
 	}
 	return nil

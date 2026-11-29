@@ -22,6 +22,7 @@ import (
 
 	"agentgw/internal/alert"
 	"agentgw/internal/authn"
+	"agentgw/internal/awsauth"
 	"agentgw/internal/cache"
 	"agentgw/internal/config"
 	"agentgw/internal/governor"
@@ -83,6 +84,7 @@ type Server struct {
 	sleep func(ctx context.Context, d time.Duration) error
 	// limits caps requests and tokens per minute.
 	limits *ratelimit.Limiter
+	aws    *awsauth.Provider // credentials for models with aws_auth: sigv4
 	// notifier posts budget alerts to a webhook; nil without one.
 	notifier  *alert.Notifier
 	closeOnce sync.Once
@@ -121,6 +123,7 @@ func newServer(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Gov
 		sleep:  sleepCtx,
 	}
 	s.guards = guardrails.New(cfg.Guardrails.Checks, s.client)
+	s.aws = awsauth.NewProvider(s.client)
 	if w := cfg.Alerts.Webhook; w != nil {
 		s.notifier = alert.NewNotifier(w.URL, w.AuthHeaderEnv, w.Timeout.Duration, s.client)
 	}
