@@ -22,7 +22,6 @@ import (
 	"agentgw/internal/ledger"
 	"agentgw/internal/policy"
 	"agentgw/internal/retry"
-	"agentgw/internal/runctx"
 )
 
 // HeaderContextTrimmed reports how many messages the gateway removed to fit
@@ -393,7 +392,7 @@ func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, cc *chatCal
 	backend string, body []byte) chatResult {
 	ctx, cancel := context.WithTimeout(ctx, m.Timeout.Duration)
 	defer cancel()
-	out, err := http.NewRequestWithContext(ctx, http.MethodPost, backend+"/chat/completions", bytes.NewReader(body))
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, modelURL(backend), bytes.NewReader(body))
 	if err != nil {
 		return chatResult{}
 	}
@@ -401,11 +400,7 @@ func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, cc *chatCal
 	if cc.streaming {
 		out.Header.Set("Accept", "text/event-stream")
 	}
-	if key := envHeader(m.APIKeyEnv); key != "" {
-		out.Header.Set("Authorization", "Bearer "+key)
-	}
-	cc.rc.Propagate(out.Header)
-	out.Header.Set(runctx.HeaderAgentID, cc.rc.AgentID)
+	setModelHeaders(out.Header, m, cc.rc)
 
 	resp, err := s.client.Do(out)
 	if err != nil {

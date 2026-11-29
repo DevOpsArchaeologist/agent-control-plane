@@ -8,6 +8,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Hosted model providers through their OpenAI-compatible endpoints:
+  `api_key_header` sends the key in another header (such as Azure's
+  `api-key`), and `headers` adds non-secret headers (such as
+  `anthropic-workspace-id`). Base URLs may end in a slash. Configuration
+  for Anthropic, Gemini, Bedrock and Azure OpenAI is in
+  `docs/model-providers.md`.
 - Optional Redis-backed shared run state, approvals, side-effect replay and
   quotas for multi-replica deployments. Request quota reservations are atomic
   across replicas; token and cost usage is recorded after completion.
@@ -97,6 +103,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- Models marked `external: true` no longer receive `X-Agent-Run-ID`,
+  `X-Agent-ID` or `X-Agent-User`, so internal run, agent and end-user IDs
+  stay inside the trust boundary; they get only `traceparent`. Internal
+  models still receive all run headers.
 - The A2A proxy rejects `.` and `..` path segments.
 - The ledger file is created with mode 0600.
 - Only asymmetric JWT algorithms are accepted; `none` and HMAC key-confusion

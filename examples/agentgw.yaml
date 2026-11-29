@@ -164,7 +164,10 @@ models:
     upstream_model: gpt-5-mini
     backends: ["https://api.openai.com/v1"]
     api_key_env: OPENAI_API_KEY
-    external: true             # PII is redacted before reaching it
+    external: true             # PII is redacted, and run, agent and user IDs are not sent
+    # Other hosted providers work the same way through their OpenAI-
+    # compatible endpoints; see docs/model-providers.md. For example, Azure
+    # OpenAI takes the key in another header: api_key_header: api-key
     context_window: 400000
     affinity: none
     # One public endpoint, so retry rate limits and 5xx with backoff.
