@@ -5,9 +5,26 @@ your own hardware.
 
 ## Result
 
-Measured on November 28, 2026: 10 rounds of 5,000 sequential chat
-completions each. Every request starts a new run. The table shows the
-median of the 10 rounds, with the lowest and highest round in brackets.
+**agentgw adds tens of microseconds at p50 and under 0.3 ms at p99** in
+both environments measured so far. Turning on rate limits, quotas, loop
+detection and a guardrail check adds about 1 µs more.
+
+Each row is the median of 10 rounds of 5,000 sequential chat completions,
+with the lowest and highest round in brackets. Every request starts a new
+run. Measured on November 28, 2026.
+
+**Linux, GitHub-hosted `ubuntu-latest` runner, 2 vCPUs** (the `Benchmark`
+workflow):
+
+| Path | p50 | p99 |
+|---|---|---|
+| Straight to the model | 16.3 µs (16.1–16.5) | 61 µs (54–65) |
+| Through agentgw, default config | 57.1 µs (55.0–58.9) | 274 µs (263–303) |
+| Through agentgw, every per-call control on | 56.8 µs (55.9–95.6) | 289 µs (274–328) |
+
+Added by agentgw: about 41 µs at p50 and 215 µs at p99.
+
+**Apple Silicon Mac, Linux arm64 container with 4 CPUs:**
 
 | Path | p50 | p99 |
 |---|---|---|
@@ -15,11 +32,13 @@ median of the 10 rounds, with the lowest and highest round in brackets.
 | Through agentgw, default config | 32.9 µs (32.4–33.3) | 89 µs (84–208) |
 | Through agentgw, every per-call control on | 33.8 µs (33.2–34.4) | 89 µs (85–192) |
 
-**agentgw adds about 23 µs at p50 and about 30 µs at p99.** Turning on
-rate limits, quotas, loop detection and a guardrail check adds about 1 µs
-more. The p99 is sensitive to other work on the machine: in an earlier
-session on the same laptop, single rounds reached 92 µs at p50 and 680 µs
-at p99. Run `make bench` on an idle machine, or on your own nodes.
+Added by agentgw: about 23 µs at p50 and 30 µs at p99.
+
+The p99 depends heavily on spare CPU. The benchmark client, the gateway
+and the stand-in model all run on the same machine, so on 2 shared vCPUs
+they compete for the CPU and the tail grows. A gateway with its own cores,
+as in a Kubernetes pod with CPU requests, sits closer to the 4-CPU
+numbers. Measure on your own nodes before relying on a tail figure.
 
 For scale, a self-hosted model usually takes tens to hundreds of
 milliseconds to return its first token, so the gateway adds well under
@@ -35,8 +54,9 @@ milliseconds to return its first token, so the gateway adds well under
 - **Every per-call control** means run budgets and loop detection, a rate
   limit, a daily quota and a regex guardrail check on the prompt, with
   limits high enough never to refuse.
-- **Machine:** Apple Silicon Mac, Go 1.27.4 in a Linux arm64 container
-  limited to 4 CPUs.
+- **Machines:** a GitHub-hosted `ubuntu-latest` runner with 2 vCPUs
+  (`.github/workflows/bench.yml`), and an Apple Silicon Mac running Go
+  1.27.4 in a Linux arm64 container limited to 4 CPUs.
 
 ## What it leaves out
 
@@ -59,6 +79,10 @@ These add latency in real deployments and are not in the numbers above:
 ```bash
 make bench
 ```
+
+The `Benchmark` workflow runs the same command on every pull request that
+touches the gateway and writes the medians to the job summary; it can
+also be started by hand from the Actions tab.
 
 The numbers in `p50-µs` and `p99-µs` are per request. Subtract the
 `BenchmarkOverheadDirect` line from a gateway line to get the overhead.
