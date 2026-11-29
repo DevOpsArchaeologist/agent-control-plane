@@ -8,6 +8,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Guide and Compose example for running agentgw on a Docker host without
+  Kubernetes (`docs/run-without-kubernetes.md`, `examples/docker`), with an
+  optional stand-in model and Redis.
 - Optional Redis-backed shared run state, approvals, side-effect replay and
   quotas for multi-replica deployments. Request quota reservations are atomic
   across replicas; token and cost usage is recorded after completion.

@@ -154,6 +154,7 @@ These matter before you run it in production:
 - [Design decisions](docs/adr/)
 - [Naming standard](docs/NAMING.md): the terms, wire names and conventions used everywhere
 - [Helm chart](charts/agentgw/)
+- [Run without Kubernetes](docs/run-without-kubernetes.md): one container on a Docker host, with a stand-in model to try it
 - [NVIDIA NIM example](examples/nvidia-nim-values.yaml)
 
 ## Contributing

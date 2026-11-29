@@ -1,0 +1,41 @@
+# agentgw on a Docker host, without Kubernetes. See docs/run-without-kubernetes.md.
+#
+#   export AGENT_SUPPORT_KEY=$(openssl rand -hex 24)
+#   docker compose --profile try up --build     # with a stand-in model
+#   docker compose up --build                   # with your own model backend
+services:
+  agentgw:
+    build: ../..
+    image: agentgw:local
+    ports: ["127.0.0.1:8080:8080"]
+    volumes:
+      - ./agentgw.yaml:/etc/agentgw/agentgw.yaml:ro
+    environment:
+      AGENT_SUPPORT_KEY: ${AGENT_SUPPORT_KEY:?set AGENT_SUPPORT_KEY to the key your agent will send}
+      # MODEL_API_KEY: ${MODEL_API_KEY}
+      # AGENTGW_REDIS_URL: redis://redis:6379/0
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  # A stand-in OpenAI-compatible model, so you can try agentgw without a GPU.
+  model:
+    profiles: [try]
+    image: python:3.13-alpine
+    command: ["python", "/demo/fake_upstreams.py", "/tmp/poisoned"]
+    environment:
+      FAKE_UPSTREAM_HOST: 0.0.0.0
+    volumes:
+      - ../../demo/fake_upstreams.py:/demo/fake_upstreams.py:ro
+
+  # Shared state, for running more than one agentgw replica.
+  redis:
+    profiles: [redis]
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+
+volumes:
+  redis-data:
