@@ -347,7 +347,9 @@ func (s *Server) complete(c *call, u governor.Usage, failed bool) {
 	if err != nil {
 		s.log.Error("record quota usage", "err", err, "run_id", c.rc.RunID)
 	}
-	s.limits.Add(c.rc.AgentID, c.rc.UserID, tokens)
+	if err := s.limits.Add(c.rc.AgentID, c.rc.UserID, tokens); err != nil {
+		s.log.Error("record rate limit usage", "err", err, "run_id", c.rc.RunID)
+	}
 	reason, err := s.gov.Complete(c.rc.RunID, u, failed)
 	if err != nil {
 		s.log.Error("complete run usage", "err", err, "run_id", c.rc.RunID)

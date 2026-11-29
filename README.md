@@ -137,9 +137,9 @@ These matter before you run it in production:
   controls and persistence for production Redis; availability and failover
   guarantees depend on that deployment. Request quota reservations are shared
   atomically; token and cost usage is recorded after completion, so concurrent
-  in-flight calls can exceed those quota dimensions. Rate limits remain
-  per-replica. Without Redis, run state is in memory and restarts reset live
-  budgets.
+  in-flight calls can exceed those quota dimensions. Rate limits are shared
+  too. Without Redis, run state and rate limits are in memory, per replica,
+  and restarts reset live budgets.
 - A budget can be exceeded by one call, because a model's cost is known
   only after it answers.
 - agentgw calls tools with its own credentials. Calling them as the end
@@ -154,7 +154,9 @@ These matter before you run it in production:
 - [Design decisions](docs/adr/)
 - [Naming standard](docs/NAMING.md): the terms, wire names and conventions used everywhere
 - [Model providers](docs/model-providers.md): Anthropic, Gemini, Bedrock and Azure OpenAI through their OpenAI-compatible endpoints
+- [Benchmarks](docs/BENCHMARKS.md): the latency agentgw adds to a model call, and how to measure it
 - [Helm chart](charts/agentgw/)
+- [Run without Kubernetes](docs/run-without-kubernetes.md): one container on a Docker host, with a stand-in model to try it
 - [NVIDIA NIM example](examples/nvidia-nim-values.yaml)
 
 ## Contributing

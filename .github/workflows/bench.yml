@@ -1,0 +1,54 @@
+name: Benchmark
+
+# Measures the latency agentgw adds to a model call on a Linux runner and
+# writes the medians to the job summary. See docs/BENCHMARKS.md.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "internal/gateway/**"
+      - "internal/ratelimit/**"
+      - "internal/governor/**"
+      - "Makefile"
+      - ".github/workflows/bench.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  overhead:
+    name: Gateway overhead
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Run make bench
+        run: make bench | tee bench.txt
+      - name: Summarize
+        run: |
+          {
+            echo "### Gateway overhead (median of 10 rounds of 5,000 requests)"
+            echo
+            echo "Runner: $(nproc) CPUs, $(lscpu | sed -n 's/^Model name: *//p'), $(go version | cut -d' ' -f3)"
+            echo
+            echo "| Benchmark | p50 µs | p99 µs |"
+            echo "|---|---|---|"
+            for b in Direct Gateway GatewayAllControls; do
+              grep -E "^BenchmarkOverhead${b}-" bench.txt | awk -v name="$b" '
+                { p50[NR] = $5; p99[NR] = $7 }
+                function median(a, n,   i, j, t) {
+                  for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (a[j] < a[i]) { t = a[i]; a[i] = a[j]; a[j] = t }
+                  return (n % 2) ? a[(n + 1) / 2] : (a[n / 2] + a[n / 2 + 1]) / 2
+                }
+                END { printf "| %s | %.1f | %.1f |\n", name, median(p50, NR), median(p99, NR) }'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"

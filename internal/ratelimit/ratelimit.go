@@ -10,6 +10,9 @@
 // it out over seconds. Token counts are known only after a call, so a call
 // is allowed while the token bucket is above zero and its tokens are
 // charged afterwards; a call that overdraws the bucket delays the next one.
+//
+// Buckets live in memory, one set per replica, unless the limiter is built
+// with NewRedis; then every replica shares them.
 package ratelimit
 
 import (
@@ -20,6 +23,8 @@ import (
 
 	"agentgw/internal/config"
 	"agentgw/internal/policy"
+
+	"github.com/redis/go-redis/v9"
 )
 
 // Scope says whose traffic a rule counts.
@@ -90,6 +95,7 @@ type Limiter struct {
 	reqs   map[key]*bucket
 	tokens map[key]*bucket
 	pruned time.Time
+	client redis.UniversalClient // nil keeps buckets in memory
 }
 
 // New builds a limiter. now is the clock; pass time.Now in production.
@@ -120,8 +126,12 @@ func (l *Limiter) get(m map[key]*bucket, k key, perMinute int64, now time.Time) 
 
 // Allow reports whether a call by agent for user may start now. When any
 // rule says to wait, it returns *Limited for the rule with the longest wait,
-// so waiting RetryAfter is enough. A refused call uses up nothing.
+// so waiting RetryAfter is enough. A refused call uses up nothing. With
+// shared state, any other error means Redis could not be reached.
 func (l *Limiter) Allow(agent, user string) error {
+	if l.client != nil {
+		return l.allowRedis(agent, user)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -161,8 +171,12 @@ func (l *Limiter) Allow(agent, user string) error {
 	return nil
 }
 
-// Add charges the tokens a finished call used.
-func (l *Limiter) Add(agent, user string, tokens int64) {
+// Add charges the tokens a finished call used. It fails only when shared
+// state cannot be reached.
+func (l *Limiter) Add(agent, user string, tokens int64) error {
+	if l.client != nil {
+		return l.addRedis(agent, user, tokens)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -175,6 +189,7 @@ func (l *Limiter) Add(agent, user string, tokens int64) {
 		}
 	}
 	l.prune(now)
+	return nil
 }
 
 // prune drops buckets that have refilled completely, about once a minute,

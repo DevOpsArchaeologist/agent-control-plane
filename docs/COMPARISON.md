@@ -28,7 +28,7 @@ large-enterprise use in November 2026.
 
 | Capability | agentgw | Who else |
 |---|---|---|
-| Shared run and quota state across replicas | Yes, Redis-backed; Redis availability and HA depend on deployment | agentgateway; hosted products |
+| Shared run, quota and rate limit state across replicas | Yes, Redis-backed; Redis availability and HA depend on deployment | agentgateway; hosted products |
 | Quotas per agent or per user: requests, tokens, dollars per minute, hour, day or month | Yes | LiteLLM, Kong, Portkey, Azure APIM, Agent Router, agentgateway |
 | OpenAI-compatible model routing with fallback models | Yes | All |
 | Retries with exponential backoff, honoring `Retry-After` | Yes, inside one run step | Portkey, LiteLLM, Kong |
