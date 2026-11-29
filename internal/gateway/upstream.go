@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -12,14 +13,54 @@ import (
 )
 
 // modelURL joins a backend base URL and the model's endpoint path: Chat
-// Completions, or Messages for api: anthropic. Base URLs may end in a
-// slash, as provider docs often write them.
-func modelURL(m config.Model, backend string) string {
-	path := "/chat/completions"
-	if m.API == "anthropic" {
-		path = "/messages"
+// Completions, Messages for api: anthropic, or Converse for api: bedrock.
+// Base URLs may end in a slash, as provider docs often write them.
+func modelURL(m config.Model, backend string, stream bool) string {
+	switch m.API {
+	case "anthropic":
+		return strings.TrimRight(backend, "/") + "/messages"
+	case "bedrock":
+		return bedrockURL(backend, upstreamName(m), stream)
 	}
-	return strings.TrimRight(backend, "/") + path
+	return strings.TrimRight(backend, "/") + "/chat/completions"
+}
+
+// upstreamName is the model name the backend expects.
+func upstreamName(m config.Model) string {
+	if m.UpstreamModel != "" {
+		return m.UpstreamModel
+	}
+	return m.Name
+}
+
+// toNative translates an OpenAI request for a model with a native API, and
+// returns the request fields that API cannot take. Other models get the
+// body unchanged.
+func toNative(m config.Model, body []byte) ([]byte, []string, error) {
+	switch m.API {
+	case "anthropic":
+		return toAnthropic(body, m)
+	case "bedrock":
+		b, _, dropped, err := toBedrock(body, m)
+		return b, dropped, err
+	}
+	return body, nil, nil
+}
+
+// fromNative translates a native API response into a chat completion.
+// Other models' responses are parsed for usage and returned unchanged.
+func fromNative(m config.Model, b []byte) ([]byte, usage, error) {
+	switch m.API {
+	case "anthropic":
+		return fromAnthropic(b)
+	case "bedrock":
+		return fromBedrock(b, upstreamName(m))
+	}
+	var parsed struct {
+		Usage usage `json:"usage"`
+	}
+	_ = json.Unmarshal(b, &parsed)
+	return b, parsed.Usage, nil
 }
 
 // setModelHeaders adds a model's extra headers, its API key and the run

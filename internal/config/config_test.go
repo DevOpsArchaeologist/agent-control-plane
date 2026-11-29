@@ -469,3 +469,25 @@ func TestModelHeadersValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestModelAPIValidation(t *testing.T) {
+	for _, api := range []string{"openai", "anthropic", "bedrock"} {
+		cache := ""
+		if api != "openai" {
+			cache = ", prompt_cache: true"
+		}
+		if _, err := Parse([]byte(twoModels + `, {name: x, backends: ["http://x"], api: ` + api + cache + `}]}`)); err != nil {
+			t.Errorf("api %s: %v", api, err)
+		}
+	}
+	cases := map[string]string{
+		"api must be openai, anthropic or bedrock": `, {name: x, backends: ["http://x"], api: gemini}]}`,
+		"prompt_cache needs api":                   `, {name: x, backends: ["http://x"], prompt_cache: true}]}`,
+		"cache prices must not be negative":        `, {name: x, backends: ["http://x"], api: bedrock, price_cache_read_per_m: -1}]}`,
+	}
+	for want, y := range cases {
+		if _, err := Parse([]byte(twoModels + y)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+}
