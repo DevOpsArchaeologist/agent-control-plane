@@ -11,9 +11,15 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Guide and Compose example for running agentgw on a Docker host without
   Kubernetes (`docs/run-without-kubernetes.md`, `examples/docker`), with an
   optional stand-in model and Redis.
+- `make bench` measures the latency agentgw adds to a model call; results
+  and method are in `docs/BENCHMARKS.md`.
 - Optional Redis-backed shared run state, approvals, side-effect replay and
   quotas for multi-replica deployments. Request quota reservations are atomic
   across replicas; token and cost usage is recorded after completion.
+- Rate limits are shared across replicas when Redis is configured: every
+  replica takes from the same token buckets, checked atomically in one
+  script. If Redis cannot be reached, calls are refused with HTTP 503
+  `state_unavailable` instead of passing unchecked.
 - Rate limits per minute: `rate_limits` with `requests_per_minute` and
   `tokens_per_minute`, per agent or per user, as token buckets. Refusals
   are HTTP 429 `rate_limited` with `Retry-After`, or JSON-RPC -32008;

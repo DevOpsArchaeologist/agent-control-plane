@@ -55,8 +55,8 @@ pod-spec snippet. Each agent is listed in `config.agents` with
 Non-root (UID 65532), read-only root filesystem, all capabilities dropped,
 `RuntimeDefault` seccomp, no service-account token mounted, and the pod
 restarts when its configuration changes. With Redis configured, run budgets,
-delegation, approvals, side-effect replay results, and quota usage are shared
-across replicas. Redis availability is required for readiness and governed
+delegation, approvals, side-effect replay results, quota usage and rate limits
+are shared across replicas. Redis availability is required for readiness and governed
 requests.
 
 ## Development
