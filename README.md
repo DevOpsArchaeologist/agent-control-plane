@@ -3,9 +3,12 @@
 [![CI](https://github.com/DevOpsArchaeologist/agent-control-plane/actions/workflows/ci.yml/badge.svg)](https://github.com/DevOpsArchaeologist/agent-control-plane/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-agentgw is a gateway for AI agents. It sits between your agents and the
-models, MCP tools and other agents they call, and enforces limits on each
-task rather than on each request.
+[Website](https://devopsarchaeologist.github.io/agentgw/) · [Releases](https://github.com/DevOpsArchaeologist/agent-control-plane/releases) · [Docs](docs/) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [License](LICENSE)
+
+agentgw is an open-source AI gateway for AI agents. It enforces run-level
+budgets, tool permissions, guardrails, loop detection and audit trails across
+LLM/model calls, MCP tools and agent-to-agent (A2A) traffic—not just individual
+API requests.
 
 A task (a "run") is everything an agent does to answer one request: the
 model calls, the tool calls, and the other agents it hands work to. agentgw
