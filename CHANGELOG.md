@@ -136,6 +136,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Trimming reserved space for an empty note, so a trimmed prompt could
   exceed its budget by the size of the note. Found by a property test.
 - Community files, CI, security scanning and release automation.
+- Release checksums are signed with a Cosign Sigstore bundle.
 
 ### Security
 
