@@ -456,6 +456,9 @@ func (s *Server) Quotas() *quota.Tracker { return s.quotas }
 // and writes an HTTP 429, or a JSON-RPC error when rpcID is not nil, and
 // returns true.
 func (s *Server) overQuota(w http.ResponseWriter, c *call, target, route string, rpcID json.RawMessage) bool {
+	if c.stateDown {
+		return !s.stateUnavailable(w, c, target, route, "shared state")
+	}
 	if c.failedOpen {
 		return false
 	}

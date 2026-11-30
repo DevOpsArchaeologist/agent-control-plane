@@ -64,12 +64,15 @@ func (s *Server) handleService(w http.ResponseWriter, r *http.Request) {
 	if s.overQuota(w, c, name, svc.OnStateUnavailable, nil) {
 		return
 	}
-	step, warn, err := s.gov.Begin(c.rc.RunID, governor.Service, fp)
-	if errors.Is(err, governor.ErrStateUnavailable) {
-		if !s.stateUnavailable(w, c, name, svc.OnStateUnavailable, "shared run state") {
-			return
+	step, warn := 0, ""
+	if !c.failedOpen {
+		step, warn, err = s.gov.Begin(c.rc.RunID, governor.Service, fp)
+		if errors.Is(err, governor.ErrStateUnavailable) {
+			if !s.stateUnavailable(w, c, name, svc.OnStateUnavailable, "shared run state") {
+				return
+			}
+			step, warn, err = 0, "", nil
 		}
-		step, warn, err = 0, "", nil
 	}
 	if err != nil {
 		if s.halted(c, err, name) {

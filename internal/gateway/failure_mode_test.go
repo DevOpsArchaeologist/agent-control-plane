@@ -4,11 +4,14 @@
 package gateway
 
 import (
+	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"agentgw/internal/config"
@@ -29,6 +32,11 @@ func newSharedStateHarness(t *testing.T, yaml string) (*harness, *miniredis.Mini
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	t.Cleanup(func() { _ = client.Close() })
+	return newSharedStateHarnessWithClient(t, yaml, client), server
+}
+
+func newSharedStateHarnessWithClient(t *testing.T, yaml string, client redis.UniversalClient) *harness {
+	t.Helper()
 	t.Setenv("KEY_A", "key-a")
 	t.Setenv("KEY_B", "key-b")
 	t.Setenv("MCP_AUTH", "Bearer upstream-secret")
@@ -46,7 +54,21 @@ func newSharedStateHarness(t *testing.T, yaml string) (*harness, *miniredis.Mini
 	t.Cleanup(h.srv.Close)
 	h.gw = httptest.NewServer(h.srv.Handler())
 	t.Cleanup(h.gw.Close)
-	return h, server
+	return h
+}
+
+type failFirstWatchClient struct {
+	redis.UniversalClient
+	once sync.Once
+}
+
+func (c *failFirstWatchClient) Watch(ctx context.Context, fn func(*redis.Tx) error, keys ...string) error {
+	failed := false
+	c.once.Do(func() { failed = true })
+	if failed {
+		return errors.New("injected transient Redis outage")
+	}
+	return c.UniversalClient.Watch(ctx, fn, keys...)
 }
 
 func (h *harness) ready(t *testing.T) (int, string) {
@@ -143,6 +165,52 @@ state: {on_unavailable: open}
 	}
 	if mcp.calls.Load() != before {
 		t.Fatal("neither refused call may reach the tool server")
+	}
+}
+
+func TestTransientEnterFailureFailsOpenWithoutCreatingRun(t *testing.T) {
+	llm, mcp := newFakeLLM(t, 200), newFakeMCP(t)
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	wrapped := &failFirstWatchClient{UniversalClient: client}
+	yaml := baseYAML(llm.srv.URL, llm.srv.URL, mcp.srv.URL) + `
+state: {on_unavailable: open}
+quotas:
+  - {name: a-day, scope: agent, period: day, agents: ["a"], max_requests: 100}
+rate_limits:
+  - {name: a-rpm, scope: agent, agents: [a], requests_per_minute: 100}
+`
+	h := newSharedStateHarnessWithClient(t, yaml, wrapped)
+
+	resp, body := h.post(t, "/v1/chat/completions", "key-a", "transient", chat("hi"))
+	if resp.StatusCode != http.StatusOK || resp.Header.Get(HeaderDegraded) != "shared-state" {
+		t.Fatalf("transient state failure should fail open: %d %q %s", resp.StatusCode, resp.Header.Get(HeaderDegraded), body)
+	}
+	if snap, ok, err := h.gov.Snapshot("transient"); err != nil || ok {
+		t.Fatalf("failed Enter must not be followed by a stateful Begin: snapshot=%+v ok=%t err=%v", snap, ok, err)
+	}
+	if events := h.events("transient", ledger.StateUnavailable); len(events) != 1 {
+		t.Fatalf("record one state failure: %+v", events)
+	}
+}
+
+func TestTransientEnterFailureNeverRunsSideEffect(t *testing.T) {
+	llm, mcp := newFakeLLM(t, 200), newFakeMCP(t)
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	wrapped := &failFirstWatchClient{UniversalClient: client}
+	h := newSharedStateHarnessWithClient(t, baseYAML(llm.srv.URL, llm.srv.URL, mcp.srv.URL)+`
+state: {on_unavailable: open}
+`, wrapped)
+
+	resp, body := h.post(t, "/mcp/crm", "key-b", "transient-effect", toolCall(1, "send_email", nil))
+	if resp.StatusCode != http.StatusServiceUnavailable || errType(body) != "state_unavailable" {
+		t.Fatalf("side-effect tool must fail closed after state loss: %d %s", resp.StatusCode, body)
+	}
+	if got := mcp.calls.Load(); got != 0 {
+		t.Fatalf("side-effect tool reached upstream after shared state loss: %d calls", got)
 	}
 }
 

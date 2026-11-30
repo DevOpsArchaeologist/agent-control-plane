@@ -132,12 +132,15 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fp := governor.Fingerprint("llm", name, req["messages"], req["tools"])
-	step, warn, err := s.gov.Begin(c.rc.RunID, governor.LLM, fp)
-	if errors.Is(err, governor.ErrStateUnavailable) {
-		if !s.stateUnavailable(w, c, name, m.OnStateUnavailable, "shared run state") {
-			return
+	step, warn := 0, ""
+	if !c.failedOpen {
+		step, warn, err = s.gov.Begin(c.rc.RunID, governor.LLM, fp)
+		if errors.Is(err, governor.ErrStateUnavailable) {
+			if !s.stateUnavailable(w, c, name, m.OnStateUnavailable, "shared run state") {
+				return
+			}
+			step, warn, err = 0, "", nil
 		}
-		step, warn, err = 0, "", nil
 	}
 	if err != nil {
 		if s.halted(c, err, name) {
