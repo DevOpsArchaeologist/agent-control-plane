@@ -128,16 +128,21 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "guardrail_denied", guardrailMessage(v))
 		return
 	}
-	if s.overQuota(w, c, name, nil) {
+	if s.overQuota(w, c, name, m.OnStateUnavailable, nil) {
 		return
 	}
 	fp := governor.Fingerprint("llm", name, req["messages"], req["tools"])
-	step, warn, err := s.gov.Begin(c.rc.RunID, governor.LLM, fp)
-	if err != nil {
+	step, warn := 0, ""
+	if !c.failedOpen {
+		step, warn, err = s.gov.Begin(c.rc.RunID, governor.LLM, fp)
 		if errors.Is(err, governor.ErrStateUnavailable) {
-			httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
-			return
+			if !s.stateUnavailable(w, c, name, m.OnStateUnavailable, "shared run state") {
+				return
+			}
+			step, warn, err = 0, "", nil
 		}
+	}
+	if err != nil {
 		if s.halted(c, err, name) {
 			httpError(w, http.StatusTooManyRequests, "run_halted", err.Error())
 		} else {
@@ -381,6 +386,9 @@ func callDetail(res chatResult) map[string]any {
 // complete reports usage to the governor and records a halt if a budget
 // was crossed.
 func (s *Server) complete(c *call, u governor.Usage, failed bool) {
+	if c.failedOpen {
+		return // shared state is down; the ledger still has the call
+	}
 	tokens := u.TokensIn + u.TokensOut
 	changes, err := s.quotas.AddUsage(c.rc.AgentID, c.rc.UserID, tokens, u.CostUSD)
 	if err != nil {

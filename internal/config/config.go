@@ -72,6 +72,12 @@ type Config struct {
 // StateConfig selects shared state backends for horizontally scaled gateways.
 type StateConfig struct {
 	Redis *RedisState `yaml:"redis"`
+	// OnUnavailable is what happens to a call when shared state cannot be
+	// reached: "closed" (the default) refuses it with 503; "open" lets it
+	// through without run budgets, loop detection, quotas or rate limits,
+	// and records that. Models, MCP servers and services can override it
+	// with on_state_unavailable.
+	OnUnavailable string `yaml:"on_unavailable"`
 }
 
 // RedisState configures Redis shared run and quota state.
@@ -154,15 +160,17 @@ type Quota struct {
 // Service is a non-chat inference endpoint, such as an NVIDIA NIM for OCR,
 // document parsing, page and table detection, embeddings or reranking.
 type Service struct {
-	Name         string     `yaml:"name"`
-	Backends     []string   `yaml:"backends"`
-	Discovery    *Discovery `yaml:"discovery"`
-	Affinity     string     `yaml:"affinity"`
-	Paths        []string   `yaml:"paths"`
-	PricePerCall float64    `yaml:"price_per_call"`
-	APIKeyEnv    string     `yaml:"api_key_env"`
-	Timeout      Duration   `yaml:"timeout"`
-	Retry        *Retry     `yaml:"retry"`
+	Name      string     `yaml:"name"`
+	Backends  []string   `yaml:"backends"`
+	Discovery *Discovery `yaml:"discovery"`
+	Affinity  string     `yaml:"affinity"`
+	// OnStateUnavailable overrides state.on_unavailable for this route.
+	OnStateUnavailable string   `yaml:"on_state_unavailable"`
+	Paths              []string `yaml:"paths"`
+	PricePerCall       float64  `yaml:"price_per_call"`
+	APIKeyEnv          string   `yaml:"api_key_env"`
+	Timeout            Duration `yaml:"timeout"`
+	Retry              *Retry   `yaml:"retry"`
 }
 
 // Retry retries a model or service whose backends all failed, with
@@ -391,6 +399,8 @@ type Model struct {
 	// External marks a model hosted outside the trust boundary: prompts are
 	// PII-redacted and run, agent and user IDs are not sent to it.
 	External bool `yaml:"external"`
+	// OnStateUnavailable overrides state.on_unavailable for this route.
+	OnStateUnavailable string `yaml:"on_state_unavailable"`
 	// ContextWindow is the model's context size in tokens (0 = unknown;
 	// the gateway then relies on the backend's error).
 	ContextWindow int `yaml:"context_window"`
@@ -434,7 +444,9 @@ type MCPServer struct {
 	URL             string   `yaml:"url"`
 	AuthHeaderEnv   string   `yaml:"auth_header_env"`
 	SideEffectTools []string `yaml:"side_effect_tools"`
-	Timeout         Duration `yaml:"timeout"`
+	// OnStateUnavailable overrides state.on_unavailable for this route.
+	OnStateUnavailable string   `yaml:"on_state_unavailable"`
+	Timeout            Duration `yaml:"timeout"`
 	// ToolPinning hides and blocks tools whose definitions change after
 	// approval. See internal/toolpin.
 	ToolPinning ToolPinning `yaml:"tool_pinning"`
@@ -674,6 +686,9 @@ func (c *Config) validate() error {
 		if err := m.validateAWSAuth(); err != nil {
 			return err
 		}
+	}
+	if err := c.validateFailureModes(); err != nil {
+		return err
 	}
 	if err := c.validateTargets(); err != nil {
 		return err
@@ -1162,6 +1177,63 @@ func (m Model) validateAWSAuth() error {
 			if m.SigningRegion(b) == "" {
 				return fmt.Errorf("model %q: set aws_region; it cannot be read from backend %q", m.Name, b)
 			}
+		}
+	}
+	return nil
+}
+
+// FailOpen reports whether a route with the given on_state_unavailable
+// setting lets calls through when shared state cannot be reached.
+func (c *Config) FailOpen(route string) bool {
+	if route != "" {
+		return route == "open"
+	}
+	return c.State.OnUnavailable == "open"
+}
+
+// AnyFailOpen reports whether any route fails open, so readiness should not
+// depend on shared state.
+func (c *Config) AnyFailOpen() bool {
+	if c.State.OnUnavailable == "open" {
+		return true
+	}
+	for _, m := range c.Models {
+		if m.OnStateUnavailable == "open" {
+			return true
+		}
+	}
+	for _, m := range c.MCPServers {
+		if m.OnStateUnavailable == "open" {
+			return true
+		}
+	}
+	for _, sv := range c.Services {
+		if sv.OnStateUnavailable == "open" {
+			return true
+		}
+	}
+	return false
+}
+
+func validFailureMode(v string) bool { return v == "" || v == "open" || v == "closed" }
+
+func (c *Config) validateFailureModes() error {
+	if !validFailureMode(c.State.OnUnavailable) {
+		return fmt.Errorf("state.on_unavailable must be open or closed")
+	}
+	for _, m := range c.Models {
+		if !validFailureMode(m.OnStateUnavailable) {
+			return fmt.Errorf("model %q: on_state_unavailable must be open or closed", m.Name)
+		}
+	}
+	for _, m := range c.MCPServers {
+		if !validFailureMode(m.OnStateUnavailable) {
+			return fmt.Errorf("mcp server %q: on_state_unavailable must be open or closed", m.Name)
+		}
+	}
+	for _, sv := range c.Services {
+		if !validFailureMode(sv.OnStateUnavailable) {
+			return fmt.Errorf("service %q: on_state_unavailable must be open or closed", sv.Name)
 		}
 	}
 	return nil

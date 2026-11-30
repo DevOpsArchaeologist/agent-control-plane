@@ -138,7 +138,9 @@ These matter before you run it in production:
   guarantees depend on that deployment. Request quota reservations are shared
   atomically; token and cost usage is recorded after completion, so concurrent
   in-flight calls can exceed those quota dimensions. Rate limits are shared
-  too. Without Redis, run state and rate limits are in memory, per replica,
+  too. When Redis cannot be reached, calls are refused with 503 unless
+  their route sets `on_state_unavailable: open` (see
+  [ADR 16](docs/adr/0016-fail-open-or-closed-when-shared-state-is-down.md)). Without Redis, run state and rate limits are in memory, per replica,
   and restarts reset live budgets.
 - A budget can be exceeded by one call, because a model's cost is known
   only after it answers.

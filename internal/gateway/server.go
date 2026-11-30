@@ -54,6 +54,9 @@ const (
 	// HeaderDroppedParams lists request fields the model's API cannot take
 	// and agentgw left out, such as temperature for an Anthropic model.
 	HeaderDroppedParams = "X-Agent-Dropped-Params"
+	// HeaderDegraded is "shared-state" on a call that went ahead without
+	// shared state because its route fails open.
+	HeaderDegraded = "X-Agent-Degraded"
 	// HeaderWouldDeny lists the audit-only areas that would have refused
 	// the call, such as "policy, guardrails".
 	HeaderWouldDeny = "X-Agent-Would-Deny"
@@ -164,7 +167,8 @@ func (s *Server) Handler() http.Handler {
 // handleReady reports whether the gateway can verify credentials, so
 // Kubernetes only routes traffic to replicas that can serve it.
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
-	if err := s.gov.Ready(r.Context()); err != nil {
+	stateErr := s.gov.Ready(r.Context())
+	if stateErr != nil && !s.cfg.AnyFailOpen() {
 		httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
 		return
 	}
@@ -178,7 +182,31 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if stateErr != nil {
+		// Routes that fail open can still serve, so stay in the Service.
+		_, _ = io.WriteString(w, "ready, shared state unavailable\n")
+		return
+	}
 	_, _ = io.WriteString(w, "ready\n")
+}
+
+// stateUnavailable handles a call to target whose run state, quotas or rate
+// limits cannot be reached. If the route fails open, it records the call
+// once, marks the response, and returns true: the call goes ahead without
+// run budgets, loop detection, quotas or rate limits. Otherwise it answers
+// 503 state_unavailable and returns false.
+func (s *Server) stateUnavailable(w http.ResponseWriter, c *call, target, route, what string) bool {
+	if !s.cfg.FailOpen(route) {
+		httpError(w, http.StatusServiceUnavailable, "state_unavailable", what+" cannot be accessed")
+		return false
+	}
+	if !c.failedOpen {
+		c.failedOpen = true
+		w.Header().Set(HeaderDegraded, "shared-state")
+		s.record(c, ledger.Event{Type: ledger.StateUnavailable, Target: target,
+			Reason: what + " cannot be accessed; the route fails open"})
+	}
+	return true
 }
 
 // call is an authenticated request bound to a run.
@@ -186,6 +214,11 @@ type call struct {
 	rc    runctx.Context
 	agent *config.Agent
 	depth int
+	// stateDown is set when shared state could not be reached on entry;
+	// each route then decides whether to refuse or go ahead.
+	stateDown bool
+	// failedOpen is set once the call went ahead without shared state.
+	failedOpen bool
 }
 
 // identify authenticates the agent and binds the request to its run. On
@@ -217,6 +250,12 @@ func (s *Server) identify(w http.ResponseWriter, r *http.Request) *call {
 	entry, err := s.gov.Enter(rc)
 	if err != nil {
 		if errors.Is(err, governor.ErrStateUnavailable) {
+			if s.cfg.AnyFailOpen() {
+				// The route decides; calls that need run state on a
+				// closed route are still refused there.
+				c.stateDown = true
+				return c
+			}
 			httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
 			return nil
 		}
@@ -416,13 +455,18 @@ func (s *Server) Quotas() *quota.Tracker { return s.quotas }
 // overQuota refuses a call when a quota is used up. It records the refusal
 // and writes an HTTP 429, or a JSON-RPC error when rpcID is not nil, and
 // returns true.
-func (s *Server) overQuota(w http.ResponseWriter, c *call, target string, rpcID json.RawMessage) bool {
+func (s *Server) overQuota(w http.ResponseWriter, c *call, target, route string, rpcID json.RawMessage) bool {
+	if c.stateDown {
+		return !s.stateUnavailable(w, c, target, route, "shared state")
+	}
+	if c.failedOpen {
+		return false
+	}
 	var lim *ratelimit.Limited
 	limitErr := s.limits.Allow(c.rc.AgentID, c.rc.UserID)
 	if limitErr != nil && !errors.As(limitErr, &lim) {
 		s.log.Error("check rate limits", "err", limitErr, "run_id", c.rc.RunID)
-		httpError(w, http.StatusServiceUnavailable, "state_unavailable", "rate limit state cannot be accessed")
-		return true
+		return !s.stateUnavailable(w, c, target, route, "rate limit state")
 	}
 	if lim != nil {
 		detail := map[string]any{"rate_limit": lim.Rule, "kind": lim.Kind, "retry_after_ms": lim.RetryAfter.Milliseconds()}
@@ -436,8 +480,7 @@ func (s *Server) overQuota(w http.ResponseWriter, c *call, target string, rpcID 
 	var ex *quota.Exceeded
 	if quotaErr != nil && !errors.As(quotaErr, &ex) {
 		s.log.Error("reserve quota usage", "err", quotaErr, "run_id", c.rc.RunID)
-		httpError(w, http.StatusServiceUnavailable, "state_unavailable", "quota state cannot be accessed")
-		return true
+		return !s.stateUnavailable(w, c, target, route, "quota state")
 	}
 	if len(changes) > 0 {
 		s.alert(c, governor.Usage{}, changes)

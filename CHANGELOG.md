@@ -8,6 +8,13 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Choose per route what happens when shared state is down:
+  `state.on_unavailable` and `on_state_unavailable` on models, MCP servers
+  and services. `closed` (the default) refuses with 503 as before; `open`
+  lets the call through without budgets, quotas or rate limits, marks it
+  `X-Agent-Degraded: shared-state` and records a `state.unavailable`
+  event. Approvals, side-effect replay and delegation never fail open.
+  Readiness stays up when any route fails open.
 - `aws_auth: sigv4` signs Bedrock requests with AWS Signature Version 4.
   Credentials come from environment keys, an EKS service-account role
   (IRSA, through STS `AssumeRoleWithWebIdentity`) or EKS Pod Identity, and

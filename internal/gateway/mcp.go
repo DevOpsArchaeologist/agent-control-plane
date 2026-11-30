@@ -132,15 +132,21 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 		rpcError(w, req.ID, rpcGuardrailDenied, guardrailMessage(v), map[string]any{"check": v.Check})
 		return
 	}
-	if s.overQuota(w, c, target, rpcID(req.ID)) {
+	if s.overQuota(w, c, target, srv.OnStateUnavailable, rpcID(req.ID)) {
 		return
 	}
-	step, warn, err := s.gov.Begin(c.rc.RunID, governor.Tool, fp)
-	if err != nil {
+	step, warn := 0, ""
+	var err error
+	if !c.failedOpen {
+		step, warn, err = s.gov.Begin(c.rc.RunID, governor.Tool, fp)
 		if errors.Is(err, governor.ErrStateUnavailable) {
-			httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
-			return
+			if !s.stateUnavailable(w, c, target, srv.OnStateUnavailable, "shared run state") {
+				return
+			}
+			step, warn, err = 0, "", nil
 		}
+	}
+	if err != nil {
 		if s.halted(c, err, target) {
 			rpcError(w, req.ID, rpcRunHalted, err.Error(), map[string]any{"run_id": c.rc.RunID})
 		} else {
@@ -156,6 +162,10 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 
 	sideEffect := policy.Match(srv.SideEffectTools, p.Name)
 	if sideEffect {
+		if c.failedOpen {
+			httpError(w, http.StatusServiceUnavailable, "state_unavailable", "side-effect replay state cannot be accessed")
+			return
+		}
 		cachedMsg, _, ok, err := s.gov.Cached(c.rc.RunID, fp)
 		if err != nil {
 			httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
