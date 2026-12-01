@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"agentgw/internal/governor"
+	"agentgw/internal/inflight"
 	"agentgw/internal/ledger"
 	"agentgw/internal/quota"
 	"agentgw/internal/toolpin"
@@ -23,17 +24,18 @@ import (
 
 // Server is the admin API.
 type Server struct {
-	gov   *governor.Governor
-	led   *ledger.Ledger
-	token string
-	pins  toolpin.Registry
-	quota *quota.Tracker
+	gov      *governor.Governor
+	led      *ledger.Ledger
+	token    string
+	pins     toolpin.Registry
+	quota    *quota.Tracker
+	activity *inflight.Tracker
 }
 
 // New builds an admin server. An empty token disables authentication; the
 // caller must then bind to loopback only.
 func New(gov *governor.Governor, led *ledger.Ledger, token string) *Server {
-	return &Server{gov: gov, led: led, token: token}
+	return &Server{gov: gov, led: led, token: token, activity: inflight.New()}
 }
 
 // WithToolPins enables the MCP tool pin endpoints.
@@ -45,6 +47,14 @@ func (a *Server) WithToolPins(r toolpin.Registry) *Server {
 // WithQuotas enables the quota usage endpoint.
 func (a *Server) WithQuotas(t *quota.Tracker) *Server {
 	a.quota = t
+	return a
+}
+
+// WithModelActivity enables model concurrency metrics from the gateway.
+func (a *Server) WithModelActivity(t *inflight.Tracker) *Server {
+	if t != nil {
+		a.activity = t
+	}
 	return a
 }
 
@@ -218,6 +228,24 @@ func (a *Server) metrics(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprintln(w, "# HELP agentgw_runs_halted Live runs that are halted.")
 	fmt.Fprintln(w, "# TYPE agentgw_runs_halted gauge")
 	fmt.Fprintf(w, "agentgw_runs_halted %d\n", halted)
+	fmt.Fprintln(w, "# HELP agentgw_model_requests_in_flight Upstream model requests currently in flight per model on this agentgw process.")
+	fmt.Fprintln(w, "# TYPE agentgw_model_requests_in_flight gauge")
+	fmt.Fprintln(w, "# HELP agentgw_model_users_in_flight Distinct verified end users with requests in flight per model on this agentgw process.")
+	fmt.Fprintln(w, "# TYPE agentgw_model_users_in_flight gauge")
+	models, backends := a.activity.SnapshotAll()
+	for _, entry := range models {
+		fmt.Fprintf(w, "agentgw_model_requests_in_flight{model=%q} %d\n", entry.Model, entry.Requests)
+		fmt.Fprintf(w, "agentgw_model_users_in_flight{model=%q} %d\n", entry.Model, entry.Users)
+	}
+	fmt.Fprintln(w, "# HELP agentgw_model_backend_requests_in_flight Upstream model requests currently in flight per backend on this agentgw process.")
+	fmt.Fprintln(w, "# TYPE agentgw_model_backend_requests_in_flight gauge")
+	fmt.Fprintln(w, "# HELP agentgw_model_backend_users_in_flight Distinct verified end users with requests in flight per backend on this agentgw process.")
+	fmt.Fprintln(w, "# TYPE agentgw_model_backend_users_in_flight gauge")
+	for _, entry := range backends {
+		labels := fmt.Sprintf("model=%q,backend=%q", entry.Model, entry.Backend)
+		fmt.Fprintf(w, "agentgw_model_backend_requests_in_flight{%s} %d\n", labels, entry.Requests)
+		fmt.Fprintf(w, "agentgw_model_backend_users_in_flight{%s} %d\n", labels, entry.Users)
+	}
 	fmt.Fprintln(w, "# HELP agentgw_events_total Ledger events by type.")
 	fmt.Fprintln(w, "# TYPE agentgw_events_total counter")
 	for _, k := range sortedKeys(st.Events) {

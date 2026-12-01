@@ -27,6 +27,7 @@ import (
 	"agentgw/internal/config"
 	"agentgw/internal/governor"
 	"agentgw/internal/guardrails"
+	"agentgw/internal/inflight"
 	"agentgw/internal/ledger"
 	"agentgw/internal/quota"
 	"agentgw/internal/ratelimit"
@@ -90,6 +91,7 @@ type Server struct {
 	aws    *awsauth.Provider // credentials for models with aws_auth: sigv4
 	// notifier posts budget alerts to a webhook; nil without one.
 	notifier  *alert.Notifier
+	activity  *inflight.Tracker
 	closeOnce sync.Once
 }
 
@@ -117,13 +119,14 @@ func newServer(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Gov
 			MaxIdleConnsPerHost: 64,
 			IdleConnTimeout:     90 * time.Second,
 		}},
-		mcp:    map[string]config.MCPServer{},
-		pins:   toolpin.FromConfig(cfg.MCPServers),
-		quotas: quotas,
-		limits: limits,
-		peers:  map[string]config.A2APeer{},
-		caches: map[string]*cache.Cache{},
-		sleep:  sleepCtx,
+		mcp:      map[string]config.MCPServer{},
+		pins:     toolpin.FromConfig(cfg.MCPServers),
+		quotas:   quotas,
+		limits:   limits,
+		peers:    map[string]config.A2APeer{},
+		caches:   map[string]*cache.Cache{},
+		activity: inflight.New(),
+		sleep:    sleepCtx,
 	}
 	s.guards = guardrails.New(cfg.Guardrails.Checks, s.client)
 	s.aws = awsauth.NewProvider(s.client)
@@ -451,6 +454,9 @@ func (s *Server) ToolPins() toolpin.Registry { return s.pins }
 
 // Quotas returns the quota tracker, for the admin API.
 func (s *Server) Quotas() *quota.Tracker { return s.quotas }
+
+// ModelActivity exposes process-local model activity to the admin metrics.
+func (s *Server) ModelActivity() *inflight.Tracker { return s.activity }
 
 // overQuota refuses a call when a quota is used up. It records the refusal
 // and writes an HTTP 429, or a JSON-RPC error when rpcID is not nil, and

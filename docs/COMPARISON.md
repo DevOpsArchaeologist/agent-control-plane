@@ -47,6 +47,15 @@ large-enterprise use in November 2026.
 | OpenTelemetry GenAI traces | Yes: a span per model, tool, service and agent call, in the caller's trace | LiteLLM, Kong, TrueFoundry, Portkey, agentgateway, Cloudflare |
 | Kubernetes-native: signed Helm chart, NetworkPolicy, readiness | Yes | agentgateway, Agent Router, Kong |
 
+agentgw also reports per-replica in-flight model requests and distinct
+verified users by model and backend host, with model-level user counts
+deduplicated across backends within each replica. This is visibility into
+current gateway traffic, not GPU-memory telemetry, a capacity estimate, or
+load-aware inference scheduling. Model-level user gauges cannot be summed
+across replicas to get a cluster-wide distinct-user count. A deployment that
+uses llm-d can configure its OpenAI-compatible service as agentgw's model
+backend, leaving GPU and KV-cache scheduling to llm-d.
+
 ## Behind, and planned
 
 | Capability | agentgw today | Who has it | Plan |

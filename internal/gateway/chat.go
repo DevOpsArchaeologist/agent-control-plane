@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -471,6 +472,13 @@ func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, cc *chatCal
 		return chatResult{done: true, status: http.StatusServiceUnavailable}
 	}
 
+	userID := ""
+	if cc.rc.UserVerified {
+		userID = cc.rc.UserID
+	}
+	endActivity := s.activity.Start(m.Name, backendLabel(backend), userID)
+	defer endActivity()
+
 	resp, err := s.client.Do(out)
 	if err != nil {
 		s.log.Warn("backend error", "model", m.Name, "backend", backend, "err", err)
@@ -538,6 +546,14 @@ func (s *Server) tryChat(w http.ResponseWriter, ctx context.Context, cc *chatCal
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(b)
 	return chatResult{done: true, usage: parsed.Usage, status: resp.StatusCode, body: b, dropped: dropped}
+}
+
+func backendLabel(backend string) string {
+	u, err := url.Parse(backend)
+	if err != nil || u.Host == "" {
+		return "unknown"
+	}
+	return u.Host
 }
 
 // relaySSE streams server-sent events to the client and extracts the usage

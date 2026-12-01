@@ -11,6 +11,7 @@ import (
 
 	"agentgw/internal/config"
 	"agentgw/internal/governor"
+	"agentgw/internal/inflight"
 	"agentgw/internal/ledger"
 	"agentgw/internal/runctx"
 )
@@ -52,6 +53,31 @@ func TestMetricsHandlerIsReadOnlyAndUnauthenticated(t *testing.T) {
 	if rec := get(h, http.MethodPost, "/runs/r1/halt", "s3cret"); rec.Code == http.StatusOK {
 		t.Fatal("halt must not be served on the metrics listener")
 	}
+}
+
+func TestMetricsReportModelActivityWithoutUserLabels(t *testing.T) {
+	srv := newServer(t)
+	activity := inflight.New()
+	done := activity.Start("nemotron", "nim.inference.svc:8000", "person@example.com")
+	rec := get(srv.WithModelActivity(activity).MetricsHandler(), http.MethodGet, "/metrics", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("metrics: %d %s", rec.Code, rec.Body)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`agentgw_model_requests_in_flight{model="nemotron"} 1`,
+		`agentgw_model_users_in_flight{model="nemotron"} 1`,
+		`agentgw_model_backend_requests_in_flight{model="nemotron",backend="nim.inference.svc:8000"} 1`,
+		`agentgw_model_backend_users_in_flight{model="nemotron",backend="nim.inference.svc:8000"} 1`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("metrics missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "person@example.com") {
+		t.Fatal("metrics must not expose user identifiers")
+	}
+	done()
 }
 
 func TestAdminHandlerRequiresToken(t *testing.T) {

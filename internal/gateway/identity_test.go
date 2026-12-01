@@ -93,6 +93,92 @@ func (e *identityEnv) user(email string) string {
 	})
 }
 
+func TestModelActivityMetricsTrackVerifiedUsersInFlight(t *testing.T) {
+	e := newIdentityEnv(t)
+	e.llm.entered = make(chan struct{}, 1)
+	e.llm.release = make(chan struct{})
+	var releaseOnce sync.Once
+	releaseBackend := func() { releaseOnce.Do(func() { close(e.llm.release) }) }
+	defer releaseBackend()
+
+	type callResult struct {
+		status int
+		err    error
+	}
+	result := make(chan callResult, 1)
+	go func() {
+		body, _ := json.Marshal(chat("hi"))
+		req, _ := http.NewRequest(http.MethodPost, e.gw.URL+"/v1/chat/completions", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+e.serviceAccount("support"))
+		req.Header.Set("X-Agent-User-Token", e.user("alice@example.com"))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			result <- callResult{err: err}
+			return
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		result <- callResult{status: resp.StatusCode}
+	}()
+
+	select {
+	case <-e.llm.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("model backend was not called")
+	}
+
+	resp, err := http.Get(e.adm.URL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := strings.TrimPrefix(e.llm.srv.URL, "http://")
+	for _, want := range []string{
+		`agentgw_model_requests_in_flight{model="main"} 1`,
+		`agentgw_model_users_in_flight{model="main"} 1`,
+		`agentgw_model_backend_requests_in_flight{model="main",backend="` + backend + `"} 1`,
+		`agentgw_model_backend_users_in_flight{model="main",backend="` + backend + `"} 1`,
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("metrics missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(string(body), "alice@example.com") {
+		t.Fatal("metrics must not expose user identifiers")
+	}
+
+	releaseBackend()
+	select {
+	case got := <-result:
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		if got.status != http.StatusOK {
+			t.Fatalf("chat status: %d", got.status)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("model call did not complete after backend release")
+	}
+
+	metricsResp, err := http.Get(e.adm.URL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := io.ReadAll(metricsResp.Body)
+	_ = metricsResp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(after), `agentgw_model_requests_in_flight{model="main"}`) {
+		t.Fatalf("completed request remains in metrics:\n%s", after)
+	}
+}
+
 func (h *harness) do(t *testing.T, method, path string, hdr map[string]string, body any) (*http.Response, []byte) {
 	t.Helper()
 	var rd io.Reader

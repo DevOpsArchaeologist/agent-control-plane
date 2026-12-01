@@ -32,9 +32,11 @@ type fakeLLM struct {
 	// this many tokens (estimated as message JSON bytes / 4) the way vLLM does.
 	maxContext int
 	// reply is the assistant message content (default "ok").
-	reply  string
-	mu     sync.Mutex
-	bodies []map[string]any
+	reply   string
+	entered chan struct{}
+	release chan struct{}
+	mu      sync.Mutex
+	bodies  []map[string]any
 }
 
 func newFakeLLM(t *testing.T, status int) *fakeLLM {
@@ -45,6 +47,10 @@ func newFakeLLM(t *testing.T, status int) *fakeLLM {
 		f.mu.Lock()
 		f.bodies = append(f.bodies, body)
 		f.mu.Unlock()
+		if f.entered != nil {
+			f.entered <- struct{}{}
+			<-f.release
+		}
 		if f.status != http.StatusOK {
 			w.WriteHeader(f.status)
 			return
@@ -142,7 +148,8 @@ func newHarness(t *testing.T, yaml string) *harness {
 	h.srv = gw
 	t.Cleanup(gw.Close)
 	h.gw = httptest.NewServer(gw.Handler())
-	h.adm = httptest.NewServer(admin.New(h.gov, h.led, "").WithToolPins(gw.ToolPins()).WithQuotas(gw.Quotas()).Handler())
+	h.adm = httptest.NewServer(admin.New(h.gov, h.led, "").WithToolPins(gw.ToolPins()).
+		WithQuotas(gw.Quotas()).WithModelActivity(gw.ModelActivity()).Handler())
 	t.Cleanup(h.gw.Close)
 	t.Cleanup(h.adm.Close)
 	return h
@@ -182,6 +189,12 @@ func (h *harness) events(run, typ string) []ledger.Event {
 
 func chat(content string) map[string]any {
 	return map[string]any{"model": "main", "messages": []any{map[string]any{"role": "user", "content": content}}}
+}
+
+func TestBackendLabelOmitsCredentialsAndPath(t *testing.T) {
+	if got := backendLabel("https://agent:secret@nim.inference.svc:8000/v1?token=hidden"); got != "nim.inference.svc:8000" {
+		t.Fatalf("backend label exposed non-host data: %q", got)
+	}
 }
 
 func baseYAML(llm, fallback, mcp string) string {

@@ -116,7 +116,31 @@ make build
   to reuse its KV cache, and failing pods are skipped.
 
 Operators can list runs, inspect one, halt one, approve calls, review
-changed tools and see quota usage through the admin API on a separate port. Prometheus metrics are on `/metrics`.
+changed tools and see quota usage through the admin API on a separate port.
+Prometheus metrics are on `/metrics`. They include per-process
+`agentgw_model_requests_in_flight` and `agentgw_model_users_in_flight` gauges
+per model, plus `agentgw_model_backend_requests_in_flight` and
+`agentgw_model_backend_users_in_flight` per backend host. Request gauges count
+calls actually reaching an upstream model (not response-cache hits); user
+gauges count distinct verified end users with active requests and never expose
+user IDs as labels. Model-level user counts deduplicate users across backends.
+An absent gauge series means no upstream request is active for that model or
+backend on the scraped replica.
+For the NVIDIA NIM example, query
+`agentgw_model_users_in_flight{model="nemotron-super-vl"}` for active verified
+users, or `agentgw_model_backend_requests_in_flight{model="nemotron-super-vl"}`
+to break current requests out by resolved backend host.
+
+These are live-request counts, not persistent user sessions or a GPU capacity
+estimate. For a 12B model on a 26 GB GPU, safe concurrency also depends on
+weight precision/quantization, context length, KV-cache settings, batching and
+serving-engine overhead. The gauges are per gateway replica: summing request
+gauges across replicas is meaningful, but summing model-level user gauges can
+count the same person more than once if their requests are active on different
+replicas.
+If llm-d handles inference scheduling, configure the model backend here to
+point at llm-d's OpenAI-compatible service; agents still call agentgw, while
+llm-d handles GPU and KV-cache scheduling.
 
 ## How it compares
 
