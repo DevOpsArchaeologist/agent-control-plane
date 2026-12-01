@@ -14,6 +14,7 @@
   <meta property="og:image" content="https://devopsarchaeologist.github.io/agentgw/og-image.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="./styles.css">
+  <script src="./sim.js" defer></script>
   <script src="./script.js" defer></script>
   <script type="application/ld+json">
   {
@@ -191,24 +192,92 @@
     </section>
 
     <section class="section section-light" id="try">
-      <div class="container demo-layout">
+      <div class="container">
         <div class="demo-copy">
           <p class="kicker">Interactive browser simulation</p>
-          <h2>Break the agent.<br>Watch it stop.</h2>
-          <p>Select a scenario, apply a limit and run the task. This demo is deterministic browser logic, not a hosted model endpoint.</p>
-          <div class="scenario-picks" role="group" aria-label="Simulation scenario">
-            <button type="button" class="scenario active" data-scenario="loop">Loop</button>
-            <button type="button" class="scenario" data-scenario="budget">Budget</button>
-            <button type="button" class="scenario" data-scenario="tool">Tool policy</button>
-          </div>
-          <button class="button" id="demo-run" type="button">Run selected scenario</button>
+          <h2>Break an agent.<br>Watch agentgw stop it.</h2>
+          <p>Pick one of eight failures, set the limits, and run the task. Then run it again in audit-only mode, or with agentgw off.</p>
         </div>
-        <div class="demo-console" aria-live="polite">
-          <div class="demo-console-bar"><span>agentgw / policy console</span><span id="demo-status">ready</span></div>
-          <div id="demo-output" class="demo-output">
-            <p><span>›</span> Awaiting simulation...</p>
-          </div>
+        <div class="sim">
+          <form class="sim-panel" id="sim-form" aria-describedby="sim-note">
+            <fieldset>
+              <legend>What goes wrong</legend>
+              <div class="sim-options">
+                <label><input type="radio" name="scenario" value="loop" checked><span>Loop</span></label>
+                <label><input type="radio" name="scenario" value="budget"><span>Expensive task</span></label>
+                <label><input type="radio" name="scenario" value="poison"><span>Poisoned tool</span></label>
+                <label><input type="radio" name="scenario" value="injection"><span>Prompt injection</span></label>
+                <label><input type="radio" name="scenario" value="approval"><span>Risky refund</span></label>
+                <label><input type="radio" name="scenario" value="policy"><span>Off-policy call</span></label>
+                <label><input type="radio" name="scenario" value="outage"><span>Model outage</span></label>
+                <label><input type="radio" name="scenario" value="delegation"><span>Delegation chain</span></label>
+                <label><input type="radio" name="scenario" value="clean"><span>Nothing</span></label>
+              </div>
+              <p class="sim-note" id="sim-desc" aria-live="polite"></p>
+            </fieldset>
+            <fieldset>
+              <legend>agentgw</legend>
+              <div class="sim-modes">
+                <label><input type="radio" name="mode" value="enforce" checked><span>Enforce</span></label>
+                <label><input type="radio" name="mode" value="audit"><span>Audit only</span></label>
+                <label><input type="radio" name="mode" value="off"><span>Off</span></label>
+              </div>
+            </fieldset>
+            <div class="sim-control" data-control="budget">
+              <label for="sim-budget">Task budget</label>
+              <div><input type="range" id="sim-budget" min="0.25" max="2" step="0.25" value="1"><output for="sim-budget" id="sim-budget-out">$1.00</output></div>
+            </div>
+            <div class="sim-control" data-control="repeats">
+              <label for="sim-repeats">Stop a loop after</label>
+              <div><input type="range" id="sim-repeats" min="2" max="5" step="1" value="3"><output for="sim-repeats" id="sim-repeats-out">3 repeats</output></div>
+            </div>
+            <div class="sim-control" data-control="depth">
+              <label for="sim-depth">Deepest hand-off</label>
+              <div><input type="range" id="sim-depth" min="2" max="6" step="1" value="3"><output for="sim-depth" id="sim-depth-out">3 levels</output></div>
+            </div>
+            <button class="button" type="submit">Run the task</button>
+            <p class="sim-note" id="sim-note">Simulated in your browser. Decisions, error messages and ledger fields follow the agentgw source. The demo video above runs a real build.</p>
+          </form>
+
+          <figure class="sim-ledger" aria-labelledby="sim-head">
+            <div class="sim-ledger-head"><span id="sim-head">ledger · run_7</span><span id="sim-state">ready</span></div>
+            <ol id="sim-log" aria-live="off"><li class="empty">Press <b>Run the task</b> to start.</li></ol>
+            <div class="sim-verdict" id="sim-verdict" hidden>
+              <div><b id="v-calls">0</b><span>calls made</span></div>
+              <div><b id="v-cost">$0.00</b><span>spent</span></div>
+              <div><b id="v-outcome">-</b><span>outcome</span></div>
+              <div><b id="v-other">-</b><span id="v-other-label">with agentgw off</span></div>
+            </div>
+            <div class="sim-agents" id="sim-agents" hidden></div>
+            <p class="sim-result" id="sim-result" role="status" hidden></p>
+            <div class="sim-tools" id="sim-tools" hidden>
+              <button class="button button-secondary" type="button" id="sim-copy">Copy link to this run</button>
+              <button class="button button-secondary" type="button" id="sim-download">Download ledger (JSONL)</button>
+              <span class="sim-note" id="sim-tools-msg" role="status"></span>
+            </div>
+          </figure>
         </div>
+        <div class="runaway-calc">
+          <div class="calc-copy">
+            <p class="kicker">Cost of a runaway</p>
+            <h3>What could loops cost you in a month?</h3>
+            <p>Estimate the monthly impact with your own task volume, loop rate and budget cap.</p>
+          </div>
+          <form class="calc-panel" id="calc-form">
+            <div class="calc-inputs">
+              <label>Agent tasks per day<input type="number" id="c-tasks" min="0" step="100" value="2000" inputmode="numeric"></label>
+              <label>Normal cost per task ($)<input type="number" id="c-cost" min="0" step="0.05" value="0.40" inputmode="decimal"></label>
+              <label>Tasks that loop (%)<input type="number" id="c-share" min="0" max="100" step="0.5" value="2" inputmode="decimal"></label>
+              <label>Cost of a loop nobody stops ($)<input type="number" id="c-runaway" min="0" step="1" value="25" inputmode="decimal"></label>
+              <label>agentgw task budget ($)<input type="number" id="c-cap" min="0" step="0.5" value="2" inputmode="decimal"></label>
+            </div>
+            <div class="calc-results" aria-live="polite">
+              <div><b id="c-out-without">$0</b><span>a month without task budgets</span></div>
+              <div><b id="c-out-with">$0</b><span>a month with agentgw task budgets</span></div>
+              <div><b id="c-out-saved">$0</b><span>kept in your budget each month</span></div>
+            </div>
+          </form>
+          </div>
       </div>
     </section>
 
