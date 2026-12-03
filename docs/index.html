@@ -168,18 +168,18 @@
       <div class="container architecture-section">
         <div class="architecture-heading">
           <div>
-            <p class="kicker">FAANG-scale reference architecture</p>
-            <h2>One control plane.<br>Every agent hop.</h2>
+            <p class="kicker">Amazon EKS · workflow topology</p>
+            <h2>Five agents.<br>One governed run.</h2>
           </div>
-          <p>Unify controls often split across model gateways, tool proxies and agent frameworks. Carry one verified identity, run budget and audit trail across models, MCP tools and delegated agents.</p>
+          <p>A user request reaches the orchestrator, then fans out to query-refiner, doc-parser, text2sql and summarizer. Every model, document AI, MCP and A2A call traverses agentgw with the same identity, budget, policy and audit context.</p>
         </div>
 
         <figure class="architecture-figure">
           <p class="architecture-scroll-hint">Scroll the diagram horizontally on smaller screens.</p>
           <div class="architecture-scroll">
-            <svg class="architecture-svg" viewBox="0 0 1530 955" role="img" aria-labelledby="architecture-title architecture-description">
-              <title id="architecture-title">FAANG-scale agentgw reference architecture</title>
-              <desc id="architecture-description">Applications enter an agentgw Kubernetes service. Identity and run context pass through budget, loop, policy and guardrail checks before model, MCP tool or A2A routing. Redis shares state across replicas; the run ledger exports OTLP, Prometheus exposes metrics, and human operators approve risky tool calls. Model serving systems retain GPU and KV-cache scheduling.</desc>
+            <svg class="architecture-svg" viewBox="0 0 1800 1030" role="img" aria-labelledby="architecture-title architecture-description">
+              <title id="architecture-title">Agentgw EKS workload and call flow</title>
+              <desc id="architecture-description">User traffic enters EKS through ingress and reaches the orchestrator. The orchestrator delegates through agentgw to query-refiner, doc-parser, text2sql and summarizer. agentgw governs calls to NVIDIA NIM chat models, NIM OCR and document services, KDB-X and Tavily MCP servers, and hosted GPT-5 mini. Redis, Prometheus and OTLP support shared state and operations.</desc>
               <defs>
                 <marker id="arch-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
                   <path d="M0 0L8 4L0 8Z" fill="#3977f6"></path>
@@ -189,173 +189,135 @@
                 </marker>
               </defs>
 
-              <text class="arch-overline" x="40" y="145">REQUEST SOURCES</text>
-              <rect class="arch-source" x="40" y="165" width="265" height="210" rx="14"></rect>
-              <text class="arch-title" x="60" y="198">Apps &amp; agents</text>
-              <text class="arch-copy" x="60" y="232">
-                <tspan x="60">OpenAI-compatible SDKs</tspan>
-                <tspan x="60" dy="25">Human + agent identity</tspan>
-                <tspan x="60" dy="25">X-Agent-Run-ID</tspan>
-                <tspan x="60" dy="25">Prompts · tools · hand-offs</tspan>
+              <rect class="arch-boundary" x="235" y="65" width="1300" height="900" rx="18"></rect>
+              <text class="arch-zone-label" x="260" y="98">AWS · AMAZON EKS</text>
+
+              <rect class="arch-source" x="25" y="255" width="185" height="115" rx="12"></rect>
+              <text class="arch-title" x="45" y="288">User / app</text>
+              <text class="arch-copy" x="45" y="318">
+                <tspan x="45">Agent task request</tspan>
+                <tspan x="45" dy="20">Identity + run ID</tspan>
               </text>
-              <path class="arch-flow" d="M305 270H365" marker-end="url(#arch-arrow)"></path>
 
-              <rect class="arch-boundary" x="340" y="100" width="1110" height="535" rx="18"></rect>
-              <text class="arch-zone-label" x="365" y="130">AGENTGW · KUBERNETES SERVICE · 1+ REPLICAS</text>
+              <rect class="arch-namespace" x="265" y="145" width="185" height="650" rx="12"></rect>
+              <text class="arch-overline" x="282" y="177">INGRESS</text>
+              <rect class="arch-source" x="282" y="255" width="150" height="115" rx="10"></rect>
+              <text class="arch-title" x="300" y="288">EKS ingress</text>
+              <text class="arch-copy" x="300" y="318">
+                <tspan x="300">ALB / Gateway API</tspan>
+                <tspan x="300" dy="20">Routes to agent</tspan>
+              </text>
+              <path class="arch-flow" d="M210 312H282" marker-end="url(#arch-arrow)"></path>
+              <path class="arch-flow" d="M432 312H500" marker-end="url(#arch-arrow)"></path>
 
-              <path class="arch-flow" d="M607 220H625" marker-end="url(#arch-arrow)"></path>
-              <path class="arch-flow" d="M867 220H885" marker-end="url(#arch-arrow)"></path>
-              <path class="arch-flow-conditional" d="M1127 220H1145" marker-end="url(#arch-arrow-muted)"></path>
-              <path class="arch-state-line" d="M745 295V330H320V810H485V835" marker-end="url(#arch-arrow-muted)"></path>
-              <path class="arch-flow" d="M745 295V340H510V370" marker-end="url(#arch-arrow)"></path>
-              <path class="arch-flow" d="M1005 295V340H850V370" marker-end="url(#arch-arrow)"></path>
-              <path class="arch-flow" d="M1265 295V340H1210V370" marker-end="url(#arch-arrow)"></path>
-              <path class="arch-flow" d="M510 575V670" marker-end="url(#arch-arrow)"></path>
-              <path class="arch-flow" d="M850 575V670" marker-end="url(#arch-arrow)"></path>
-              <path class="arch-flow" d="M1210 575V670" marker-end="url(#arch-arrow)"></path>
-              <path class="arch-state-line" d="M1418 635V810H770V835" marker-end="url(#arch-arrow-muted)"></path>
-              <path class="arch-state-line" d="M1418 810H1050V835" marker-end="url(#arch-arrow-muted)"></path>
-              <path class="arch-operator-line" d="M1330 835V810H1500V320H1370V295" marker-end="url(#arch-arrow-muted)"></path>
+              <rect class="arch-namespace" x="475" y="145" width="315" height="650" rx="12"></rect>
+              <text class="arch-overline" x="495" y="177">NAMESPACE · AGENTS</text>
+              <rect class="arch-runtime" x="500" y="220" width="265" height="115" rx="10"></rect>
+              <text class="arch-title" x="518" y="250">Orchestrator</text>
+              <text class="arch-copy" x="518" y="278">
+                <tspan x="518">Plans · Nemotron 3.5 Super</tspan>
+                <tspan x="518" dy="18">A2A via agentgw: query-refiner</tspan>
+                <tspan x="518" dy="18">doc-parser · text2sql · summarizer</tspan>
+              </text>
+              <rect class="arch-runtime" x="500" y="370" width="265" height="80" rx="10"></rect>
+              <text class="arch-title" x="518" y="399">Query-refiner</text>
+              <text class="arch-copy" x="518" y="425">Nemotron Super 49B</text>
+              <rect class="arch-runtime" x="500" y="470" width="265" height="80" rx="10"></rect>
+              <text class="arch-title" x="518" y="499">Doc-parser</text>
+              <text class="arch-copy" x="518" y="525">Page elements · tables · OCR</text>
+              <rect class="arch-runtime" x="500" y="570" width="265" height="80" rx="10"></rect>
+              <text class="arch-title" x="518" y="599">Text2SQL</text>
+              <text class="arch-copy" x="518" y="625">gpt-oss-120b · KDB-X · Tavily</text>
+              <rect class="arch-runtime" x="500" y="670" width="265" height="80" rx="10"></rect>
+              <text class="arch-title" x="518" y="699">Summarizer</text>
+              <text class="arch-copy" x="518" y="725">Hosted GPT-5 mini</text>
 
-              <g>
-                <rect class="arch-governance" x="365" y="150" width="242" height="145" rx="11"></rect>
-                <text class="arch-title" x="383" y="179">Identity &amp; context</text>
-                <text class="arch-copy" x="383" y="210">
-                  <tspan x="383">JWT / OIDC · API keys</tspan>
-                  <tspan x="383" dy="22">Kubernetes SA · Cognito</tspan>
-                  <tspan x="383" dy="22">Bind principal to run ID</tspan>
-                </text>
-              </g>
-              <g>
-                <rect class="arch-governance" x="625" y="150" width="242" height="145" rx="11"></rect>
-                <text class="arch-title" x="643" y="179">Run governor</text>
-                <text class="arch-copy" x="643" y="210">
-                  <tspan x="643">Spend · tokens · steps</tspan>
-                  <tspan x="643" dy="22">Tool calls · wall time</tspan>
-                  <tspan x="643" dy="22">Loop cycles · depth · quotas</tspan>
-                </text>
-              </g>
-              <g>
-                <rect class="arch-policy" x="885" y="150" width="242" height="145" rx="11"></rect>
-                <text class="arch-title" x="903" y="179">Policy &amp; guardrails</text>
-                <text class="arch-copy" x="903" y="210">
-                  <tspan x="903">Allow / deny · audit-only</tspan>
-                  <tspan x="903" dy="22">Prompt · output · tool checks</tspan>
-                  <tspan x="903" dy="22">PII redaction · alerts</tspan>
-                </text>
-              </g>
-              <g>
-                <rect class="arch-policy" x="1145" y="150" width="242" height="145" rx="11"></rect>
-                <text class="arch-title" x="1163" y="179">Approval broker</text>
-                <text class="arch-copy" x="1163" y="210">
-                  <tspan x="1163">Pause risky side effects</tspan>
-                  <tspan x="1163" dy="22">Single-use human decision</tspan>
-                  <tspan x="1163" dy="22">Replay-safe tool execution</tspan>
-                </text>
-              </g>
-              <text class="arch-note" x="1150" y="320">approval only when policy requires</text>
+              <rect class="arch-namespace" x="825" y="145" width="315" height="650" rx="12"></rect>
+              <text class="arch-overline" x="845" y="177">NAMESPACE · AGENTGW</text>
+              <rect class="arch-governance" x="850" y="220" width="265" height="540" rx="12"></rect>
+              <text class="arch-title" x="870" y="255">agentgw service</text>
+              <text class="arch-copy" x="870" y="290">
+                <tspan x="870">Verified identity + run context</tspan>
+                <tspan x="870" dy="27">Budgets · policy · guardrails</tspan>
+                <tspan x="870" dy="27">A2A · model · service · MCP</tspan>
+                <tspan x="870" dy="27">Approval · loop protection</tspan>
+                <tspan x="870" dy="27">Per-agent ledger + audit</tspan>
+              </text>
+              <text class="arch-note" x="870" y="485">All agent calls pass through</text>
+              <text class="arch-note" x="870" y="505">this service before routing.</text>
 
-              <g>
-                <rect class="arch-runtime" x="365" y="370" width="310" height="205" rx="11"></rect>
-                <text class="arch-title" x="383" y="401">Model router</text>
-                <text class="arch-copy" x="383" y="433">
-                  <tspan x="383">Weighted canary · run pinning</tspan>
-                  <tspan x="383" dy="23">Backoff · fallback · cooldown</tspan>
-                  <tspan x="383" dy="23">Exact cache · context fallback</tspan>
-                  <tspan x="383" dy="23">Per-call costs in run budget</tspan>
-                </text>
-              </g>
-              <g>
-                <rect class="arch-runtime" x="695" y="370" width="310" height="205" rx="11"></rect>
-                <text class="arch-title" x="713" y="401">MCP tool gateway</text>
-                <text class="arch-copy" x="713" y="433">
-                  <tspan x="713">Default-deny · filtered tools/list</tspan>
-                  <tspan x="713" dy="23">Pin tool definitions</tspan>
-                  <tspan x="713" dy="23">Check arguments + results</tspan>
-                  <tspan x="713" dy="23">Approval · replay protection</tspan>
-                </text>
-              </g>
-              <g>
-                <rect class="arch-runtime" x="1025" y="370" width="362" height="205" rx="11"></rect>
-                <text class="arch-title" x="1043" y="401">A2A delegation gateway</text>
-                <text class="arch-copy" x="1043" y="433">
-                  <tspan x="1043">Propagate identity + run context</tspan>
-                  <tspan x="1043" dy="23">Share task budget across peers</tspan>
-                  <tspan x="1043" dy="23">Bound depth · detect cycles</tspan>
-                  <tspan x="1043" dy="23">Trace every agent hand-off</tspan>
-                </text>
-              </g>
+              <path class="arch-flow" d="M765 275H850" marker-end="url(#arch-arrow)"></path>
+              <path class="arch-flow-conditional" d="M765 410H850" marker-start="url(#arch-arrow-muted)" marker-end="url(#arch-arrow)"></path>
+              <path class="arch-flow-conditional" d="M765 510H850" marker-start="url(#arch-arrow-muted)" marker-end="url(#arch-arrow)"></path>
+              <path class="arch-flow-conditional" d="M765 610H850" marker-start="url(#arch-arrow-muted)" marker-end="url(#arch-arrow)"></path>
+              <path class="arch-flow-conditional" d="M765 710H850" marker-start="url(#arch-arrow-muted)" marker-end="url(#arch-arrow)"></path>
 
-              <text class="arch-overline" x="365" y="650">DOWNSTREAM SYSTEMS · KEEP EXISTING INFRASTRUCTURE</text>
-              <g>
-                <rect class="arch-target" x="365" y="670" width="310" height="120" rx="11"></rect>
-                <text class="arch-title" x="383" y="701">Model providers</text>
-                <text class="arch-copy" x="383" y="730">
-                  <tspan x="383">OpenAI · Anthropic · Bedrock</tspan>
-                  <tspan x="383" dy="21">NIM · vLLM · llm-d</tspan>
-                </text>
-              </g>
-              <g>
-                <rect class="arch-target" x="695" y="670" width="310" height="120" rx="11"></rect>
-                <text class="arch-title" x="713" y="701">MCP servers</text>
-                <text class="arch-copy" x="713" y="730">
-                  <tspan x="713">Search · data · payments</tspan>
-                  <tspan x="713" dy="21">Internal + external tools</tspan>
-                </text>
-              </g>
-              <g>
-                <rect class="arch-target" x="1025" y="670" width="362" height="120" rx="11"></rect>
-                <text class="arch-title" x="1043" y="701">Peer agents</text>
-                <text class="arch-copy" x="1043" y="730">
-                  <tspan x="1043">A2A workers join the caller's run</tspan>
-                  <tspan x="1043" dy="21">Same budgets · identity · ledger</tspan>
-                </text>
-              </g>
-              <text class="arch-note" x="365" y="812">GPU placement and KV-cache scheduling remain in the inference layer (for example llm-d), not agentgw.</text>
+              <rect class="arch-namespace" x="1155" y="145" width="350" height="405" rx="12"></rect>
+              <text class="arch-overline" x="1175" y="177">NAMESPACE · INFERENCE</text>
+              <rect class="arch-target" x="1175" y="205" width="310" height="135" rx="10"></rect>
+              <text class="arch-title" x="1193" y="235">NVIDIA NIM · chat</text>
+              <text class="arch-copy" x="1193" y="263">
+                <tspan x="1193">Nemotron 3.5 Super</tspan>
+                <tspan x="1193" dy="21">Nemotron Super 49B</tspan>
+                <tspan x="1193" dy="21">gpt-oss-120b</tspan>
+              </text>
+              <rect class="arch-target" x="1175" y="370" width="310" height="155" rx="10"></rect>
+              <text class="arch-title" x="1193" y="400">NVIDIA NIM · Document AI</text>
+              <text class="arch-copy" x="1193" y="430">
+                <tspan x="1193">page-elements</tspan>
+                <tspan x="1193" dy="21">table-structure</tspan>
+                <tspan x="1193" dy="21">Nemotron OCR</tspan>
+                <tspan x="1193" dy="21">Called by doc-parser</tspan>
+              </text>
+              <path class="arch-flow" d="M1115 275H1175" marker-end="url(#arch-arrow)"></path>
+              <path class="arch-flow" d="M1115 490H1145V447H1175" marker-end="url(#arch-arrow)"></path>
+              <text class="arch-note" x="1175" y="358">orchestrator · query-refiner · text2sql</text>
 
-              <text class="arch-zone-label" x="350" y="830">SHARED STATE · AUDIT · OPERATIONS</text>
-              <g>
-                <rect class="arch-state" x="350" y="835" width="270" height="90" rx="10"></rect>
-                <text class="arch-title" x="368" y="864">Redis shared state</text>
-                <text class="arch-copy" x="368" y="890">
-                  <tspan x="368">Runs · budgets · approvals</tspan>
-                  <tspan x="368" dy="18">Quotas · rate limits</tspan>
-                </text>
-              </g>
-              <g>
-                <rect class="arch-state" x="640" y="835" width="260" height="90" rx="10"></rect>
-                <text class="arch-title" x="658" y="864">Prometheus</text>
-                <text class="arch-copy" x="658" y="890">
-                  <tspan x="658">Request · verified-user gauges</tspan>
-                  <tspan x="658" dy="18">Per model / backend host</tspan>
-                </text>
-              </g>
-              <g>
-                <rect class="arch-state" x="920" y="835" width="260" height="90" rx="10"></rect>
-                <text class="arch-title" x="938" y="864">Ledger → OTLP</text>
-                <text class="arch-copy" x="938" y="890">
-                  <tspan x="938">GenAI traces · logs · SIEM</tspan>
-                  <tspan x="938" dy="18">Per call · agent · run</tspan>
-                </text>
-              </g>
-              <g>
-                <rect class="arch-state" x="1200" y="835" width="260" height="90" rx="10"></rect>
-                <text class="arch-title" x="1218" y="864">Human operators</text>
-                <text class="arch-copy" x="1218" y="890">
-                  <tspan x="1218">Admin API · risky-call review</tspan>
-                  <tspan x="1218" dy="18">Policy configuration</tspan>
-                </text>
-              </g>
+              <rect class="arch-namespace" x="1155" y="575" width="350" height="200" rx="12"></rect>
+              <text class="arch-overline" x="1175" y="607">NAMESPACE · TOOLS</text>
+              <rect class="arch-target" x="1175" y="625" width="310" height="125" rx="10"></rect>
+              <text class="arch-title" x="1193" y="655">MCP tool servers</text>
+              <text class="arch-copy" x="1193" y="683">
+                <tspan x="1193">KDB-X · kdbx_run_sql_query</tspan>
+                <tspan x="1193" dy="22">Tavily · tavily_search</tspan>
+                <tspan x="1193" dy="22">Called by text2sql</tspan>
+              </text>
+              <path class="arch-flow" d="M1115 635H1175" marker-end="url(#arch-arrow)"></path>
+
+              <text class="arch-overline" x="1560" y="747">HOSTED PROVIDER</text>
+              <rect class="arch-target" x="1560" y="765" width="215" height="115" rx="10"></rect>
+              <text class="arch-title" x="1578" y="795">OpenAI</text>
+              <text class="arch-copy" x="1578" y="823">
+                <tspan x="1578">GPT-5 mini</tspan>
+                <tspan x="1578" dy="20">Summarizer call</tspan>
+              </text>
+              <path class="arch-flow" d="M1115 740V790H1535V822H1560" marker-end="url(#arch-arrow)"></path>
+
+              <text class="arch-zone-label" x="475" y="820">SHARED STATE · AUDIT · OPERATIONS</text>
+              <rect class="arch-state" x="475" y="835" width="315" height="95" rx="10"></rect>
+              <text class="arch-title" x="493" y="865">Redis shared state</text>
+              <text class="arch-copy" x="493" y="893">
+                <tspan x="493">Runs · budgets · approvals</tspan>
+                <tspan x="493" dy="19">Quotas · rate limits</tspan>
+              </text>
+              <rect class="arch-state" x="815" y="835" width="690" height="95" rx="10"></rect>
+              <text class="arch-title" x="833" y="865">Ledger · Prometheus · OTLP</text>
+              <text class="arch-copy" x="833" y="893">
+                <tspan x="833">Per-call, per-agent and per-run evidence</tspan>
+                <tspan x="833" dy="19">Metrics · GenAI traces · logs</tspan>
+              </text>
+              <path class="arch-state-line" d="M980 760V810H632V835" marker-end="url(#arch-arrow-muted)"></path>
+              <path class="arch-state-line" d="M980 810H1160V835" marker-end="url(#arch-arrow-muted)"></path>
             </svg>
           </div>
           <ul class="architecture-legend" aria-label="Diagram legend">
-            <li><span class="legend-swatch run-control"></span>Run controls</li>
-            <li><span class="legend-swatch policy-control"></span>Policy and approvals</li>
+            <li><span class="legend-swatch run-control"></span>agentgw governance</li>
             <li><span class="legend-swatch state-control"></span>Shared state and operations</li>
             <li><span class="legend-line request-flow"></span>Request path</li>
-            <li><span class="legend-line state-flow"></span>State, telemetry or approval path</li>
+            <li><span class="legend-line a2a-flow"></span>A2A / peer call path</li>
+            <li><span class="legend-line state-flow"></span>State and telemetry path</li>
           </ul>
-          <figcaption>Reference architecture for large, multi-team deployments—not a claim that agentgw is deployed at any named company. Inference runtimes continue to own GPU and KV-cache scheduling.</figcaption>
+          <figcaption>EKS workload layout with agent names and directed calls matching the configured demo flow. The runnable local demo substitutes stand-in upstreams for model, tool and peer services.</figcaption>
         </figure>
 
         <div class="architecture-value-grid">

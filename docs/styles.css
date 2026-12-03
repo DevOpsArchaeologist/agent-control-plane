@@ -198,8 +198,10 @@ footer { padding: 72px 0 64px; background: #050d18; color: var(--white); }
 .legend-swatch.policy-control { border-color: #b9a2ed; background: #f4efff; }
 .legend-swatch.state-control { border-color: #9ec7b8; background: #eff6f4; }
 .legend-line { width: 22px; border-top: 2px solid #3977f6; }
+.legend-line.a2a-flow { border-top-style: dashed; border-color: #8663c7; }
 .legend-line.state-flow { border-top-style: dashed; border-color: #8194ad; }
 .arch-boundary { fill: #f5f8fd; stroke: #b7c8df; stroke-width: 2; stroke-dasharray: 8 6; }
+.arch-namespace { fill: #fbfcfe; stroke: #ccd7e4; stroke-width: 1.5; stroke-dasharray: 6 5; }
 .arch-source, .arch-target { fill: #fff; stroke: #cbd6e3; stroke-width: 1.5; }
 .arch-governance { fill: #eaf3ff; stroke: #8eb3f4; stroke-width: 1.5; }
 .arch-policy { fill: #f4efff; stroke: #b9a2ed; stroke-width: 1.5; }
