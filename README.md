@@ -239,6 +239,11 @@ These matter before you run it in production:
 
 ## Docs
 
+- [Website deployment](.github/workflows/pages.yml): publishes `website/` to the public
+  `DevOpsArchaeologist/agentgw` Pages repository. The private source repository needs an
+  `AGENTGW_PAGES_TOKEN` Actions secret with contents-write access to that target repository.
+  Run it once with `workflow_dispatch` after adding the secret; later website changes deploy
+  automatically.
 - [Architecture](docs/architecture/): where agentgw fits on EKS, with C4 diagrams
 - [Design decisions](docs/adr/)
 - [Naming standard](docs/NAMING.md): the terms, wire names and conventions used everywhere

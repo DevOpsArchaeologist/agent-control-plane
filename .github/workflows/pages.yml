@@ -3,12 +3,12 @@ name: Deploy website
 on:
   push:
     branches: [main]
+    paths:
+      - "website/**"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -16,20 +16,35 @@ concurrency:
 
 jobs:
   deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
-      - name: Upload website
-        uses: actions/upload-pages-artifact@v3
+      - name: Check deployment credential
+        env:
+          AGENTGW_PAGES_TOKEN: ${{ secrets.AGENTGW_PAGES_TOKEN }}
+        run: |
+          if [ -z "$AGENTGW_PAGES_TOKEN" ]; then
+            echo "::error::Add AGENTGW_PAGES_TOKEN to this repository's Actions secrets."
+            exit 1
+          fi
+      - name: Check out public Pages repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: website
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          repository: DevOpsArchaeologist/agentgw
+          ref: main
+          token: ${{ secrets.AGENTGW_PAGES_TOKEN }}
+          path: public-site
+      - name: Publish website assets
+        run: |
+          rsync -a website/ public-site/
+          git -C public-site config user.name "github-actions[bot]"
+          git -C public-site config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C public-site add --all
+          if git -C public-site diff --cached --quiet; then
+            echo "Website assets are already up to date."
+            exit 0
+          fi
+          git -C public-site commit -m "Deploy website from agent-control-plane@${GITHUB_SHA}"
+          git -C public-site push origin HEAD:main
