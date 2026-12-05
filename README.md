@@ -109,6 +109,11 @@ make build
 - Identity: agents present Kubernetes service-account tokens, Cognito
   tokens or API keys. The end user's token (Entra ID, Okta, any OIDC
   provider) is verified too, and a run belongs to one user.
+- Continuous authorization: optionally evaluate an embedded Rego policy
+  before each MCP tool call and A2A invocation. The policy receives verified
+  user identity, the acting agent and each delegating ancestor, tenant and
+  application context, run/delegation lineage, and the requested resource.
+  Every ancestor must pass both its configured allowlists and Rego.
 - Long conversations: when a prompt outgrows the model, the oldest turns
   are summarized by a smaller model, or a model with a larger window takes
   over. The run keeps going.
@@ -142,6 +147,58 @@ If llm-d handles inference scheduling, configure the model backend here to
 point at llm-d's OpenAI-compatible service; agents still call agentgw, while
 llm-d handles GPU and KV-cache scheduling.
 
+### Continuous authorization and revocation
+
+Set `tenant_id` and `application_id` on every configured agent, then add a
+Rego policy under `authorization.policy`. The policy is compiled at startup;
+invalid policies prevent the gateway from starting. Only the boolean result
+`data.agentgw.authz.allow == true` permits an action. This example requires a
+verified user and permits read-only KDBX search for agents in the run's tenant:
+
+```yaml
+agents:
+  - id: market-agent
+    tenant_id: market-data
+    application_id: research-app
+    # Keep the agent's existing credentials, tools and other settings here.
+
+authorization:
+  policy: |
+    package agentgw.authz
+    import rego.v1
+
+    default allow := false
+
+    allow if {
+      input.action == "mcp:call"
+      input.principal.user.verified
+      input.principal.agent.tenant_id == input.run.tenant_id
+      input.resource.server == "kdbx"
+      input.resource.tool == "search"
+    }
+```
+
+The policy is evaluated locally with a 100 ms deadline and fails closed on
+denial, timeout or evaluation error. MCP arguments are available to Rego as
+`input.resource.arguments`; authorization audit events do not include the
+arguments. Existing static model, peer, tool, approval and tool-pinning
+controls remain in force. Authenticated operators can suspend or restore a
+configured agent using `POST /agents/{id}/revoke` and
+`POST /agents/{id}/restore` on the admin listener. Revocation is checked
+before gateway requests and applies to the agent and its known delegating
+ancestors. To enable revocation without Rego, set
+`authorization.agent_revocation: true`. With Redis configured, revocation is
+shared across replicas; without Redis, it is process-local and is lost on
+restart. Authorization
+allow decisions must be written to the ledger before MCP/A2A forwarding;
+ledger persistence errors return 503 without forwarding the action.
+
+Existing delegated run records created before lineage tracking do not contain
+the parent chain. They continue to work with the legacy static controls, but
+are denied when Rego authorization or revocation is enabled because the
+gateway cannot safely reconstruct their authority chain. Allow those runs to
+expire before enabling the new controls on a shared Redis deployment.
+
 ## How it compares
 
 API gateways and authorizers decide per request and do not see what a
@@ -169,6 +226,9 @@ These matter before you run it in production:
   their route sets `on_state_unavailable: open` (see
   [ADR 16](docs/adr/0016-fail-open-or-closed-when-shared-state-is-down.md)). Without Redis, run state and rate limits are in memory, per replica,
   and restarts reset live budgets.
+- Agent revocation uses the same optional Redis connection for shared state.
+  Without Redis, revocation is local to the gateway process and does not
+  survive a restart; configure Redis for durable, multi-replica revocation.
 - A budget can be exceeded by one call, because a model's cost is known
   only after it answers.
 - agentgw calls tools with its own credentials. Calling them as the end

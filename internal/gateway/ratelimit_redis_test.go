@@ -38,7 +38,10 @@ func newReplica(t *testing.T, yaml string, client redis.UniversalClient) *harnes
 	}
 	h := &harness{gov: governor.New(cfg), led: ledger.New(nil)}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h.srv = NewWithRedis(cfg, auth, h.gov, h.led, router.New(cfg), log, client)
+	h.srv, err = NewWithRedis(cfg, auth, h.gov, h.led, router.New(cfg), log, client)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(h.srv.Close)
 	h.gw = httptest.NewServer(h.srv.Handler())
 	t.Cleanup(h.gw.Close)

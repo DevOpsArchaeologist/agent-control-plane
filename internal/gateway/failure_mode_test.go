@@ -50,7 +50,10 @@ func newSharedStateHarnessWithClient(t *testing.T, yaml string, client redis.Uni
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := &harness{gov: governor.NewRedis(cfg, client, log), led: ledger.New(nil)}
-	h.srv = NewWithRedis(cfg, auth, h.gov, h.led, router.New(cfg), log, client)
+	h.srv, err = NewWithRedis(cfg, auth, h.gov, h.led, router.New(cfg), log, client)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(h.srv.Close)
 	h.gw = httptest.NewServer(h.srv.Handler())
 	t.Cleanup(h.gw.Close)

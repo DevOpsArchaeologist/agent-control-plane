@@ -64,9 +64,17 @@ type Config struct {
 	// RateLimits cap requests and tokens per minute.
 	RateLimits []RateLimit `yaml:"rate_limits"`
 	// Enforcement can switch controls to audit-only.
-	Enforcement Enforcement `yaml:"enforcement"`
+	Enforcement   Enforcement         `yaml:"enforcement"`
+	Authorization AuthorizationConfig `yaml:"authorization"`
 	// Alerts report spending as it crosses fractions of a limit.
 	Alerts Alerts `yaml:"alerts"`
+}
+
+// AuthorizationConfig enables request-time authorization with a local
+// Rego policy. An empty policy preserves the existing static policy behavior.
+type AuthorizationConfig struct {
+	Policy          string `yaml:"policy"`
+	AgentRevocation bool   `yaml:"agent_revocation"`
 }
 
 // StateConfig selects shared state backends for horizontally scaled gateways.
@@ -346,6 +354,8 @@ type GuardrailWebhook struct {
 // Agent is an identity allowed to use the gateway.
 type Agent struct {
 	ID            string     `yaml:"id"`
+	TenantID      string     `yaml:"tenant_id"`
+	ApplicationID string     `yaml:"application_id"`
 	APIKeyEnv     string     `yaml:"api_key_env"`
 	JWTSubject    string     `yaml:"jwt_subject"`
 	AllowedModels []string   `yaml:"allowed_models"`
@@ -616,6 +626,9 @@ func (c *Config) applyDefaults() {
 }
 
 func (c *Config) validate() error {
+	if c.Authorization.Policy != "" && strings.TrimSpace(c.Authorization.Policy) == "" {
+		return fmt.Errorf("authorization.policy must not be blank")
+	}
 	if err := c.validateAuth(); err != nil {
 		return err
 	}
@@ -639,6 +652,11 @@ func (c *Config) validate() error {
 		seen["agent:"+a.ID] = true
 		if c.Auth.Mode == "api_key" && a.APIKeyEnv == "" {
 			return fmt.Errorf("agent %q: api_key_env required when auth.mode=api_key", a.ID)
+		}
+		if strings.TrimSpace(c.Authorization.Policy) != "" {
+			if a.TenantID == "" || a.ApplicationID == "" {
+				return fmt.Errorf("agent %q: tenant_id and application_id are required when authorization.policy is configured", a.ID)
+			}
 		}
 	}
 	for _, m := range c.Models {

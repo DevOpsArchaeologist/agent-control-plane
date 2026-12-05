@@ -120,9 +120,12 @@ func run() error {
 
 	var gwServer *gateway.Server
 	if redisClient != nil {
-		gwServer = gateway.NewWithRedis(cfg, auth, gov, led, rt, log, redisClient)
+		gwServer, err = gateway.NewWithRedis(cfg, auth, gov, led, rt, log, redisClient)
 	} else {
-		gwServer = gateway.New(cfg, auth, gov, led, rt, log)
+		gwServer, err = gateway.New(cfg, auth, gov, led, rt, log)
+	}
+	if err != nil {
+		return fmt.Errorf("initialize gateway: %w", err)
 	}
 	defer gwServer.Close()
 	gw := &http.Server{
@@ -131,7 +134,8 @@ func run() error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	adminServer := admin.New(gov, led, token).WithToolPins(gwServer.ToolPins()).
-		WithQuotas(gwServer.Quotas()).WithModelActivity(gwServer.ModelActivity())
+		WithQuotas(gwServer.Quotas()).WithModelActivity(gwServer.ModelActivity()).
+		WithAuthorization(gwServer.Authorization())
 	adm := &http.Server{
 		Addr:              cfg.AdminListen,
 		Handler:           adminServer.Handler(),

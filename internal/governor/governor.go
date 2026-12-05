@@ -46,9 +46,13 @@ func (e *HaltError) Error() string { return "run " + e.RunID + " halted: " + e.R
 
 // Errors returned by Enter.
 var (
-	ErrNotMember  = errors.New("run belongs to another agent and was not delegated to this one")
-	ErrDepth      = errors.New("delegation depth limit exceeded")
-	ErrUnknownRun = errors.New("unknown run")
+	ErrNotMember          = errors.New("run belongs to another agent and was not delegated to this one")
+	ErrDepth              = errors.New("delegation depth limit exceeded")
+	ErrTenantMismatch     = errors.New("agent belongs to a different tenant than the run")
+	ErrDelegationCycle    = errors.New("delegation would create a cycle")
+	ErrDelegationConflict = errors.New("agent is already delegated through a different parent")
+	ErrDelegationLineage  = errors.New("delegation parent has incomplete lineage")
+	ErrUnknownRun         = errors.New("unknown run")
 	// ErrUserMismatch is returned when a verified user tries to use a run
 	// that belongs to someone else.
 	ErrUserMismatch     = errors.New("run belongs to a different user")
@@ -58,10 +62,16 @@ var (
 
 // Entry is a caller's standing in a run.
 type Entry struct {
+	RootAgentID string
 	// Depth is the caller's delegation depth as tracked by the gateway.
 	Depth int
-	// UserID is the user the run acts for.
-	UserID string
+	// User identity and tenant are inherited from the run root.
+	UserID, UserIssuer, UserSubject string
+	UserVerified                    bool
+	TenantID, RootApplicationID     string
+	ParentAgentID                   string
+	Ancestors                       []string
+	LineageKnown                    bool
 }
 
 // Usage is what a completed call consumed.
@@ -85,19 +95,23 @@ type cached struct {
 }
 
 type run struct {
-	id, root, user string
-	limits         config.Limits
-	members        map[string]int // agent id -> delegation depth
-	started, seen  time.Time
-	steps, tools   int
-	tokIn, tokOut  int64
-	cost           float64
-	halted         string
-	consecErr      int
-	llmHist        []string
-	actHist        []string
-	approvals      map[string]*Approval // by id
-	dedup          map[string]cached
+	id, root, user              string
+	userIssuer, userSubject     string
+	tenantID, rootApplicationID string
+	userVerified                bool
+	limits                      config.Limits
+	members                     map[string]int // agent id -> delegation depth
+	parents                     map[string]string
+	started, seen               time.Time
+	steps, tools                int
+	tokIn, tokOut               int64
+	cost                        float64
+	halted                      string
+	consecErr                   int
+	llmHist                     []string
+	actHist                     []string
+	approvals                   map[string]*Approval // by id
+	dedup                       map[string]cached
 }
 
 // Snapshot is a read-only view of a run for the admin API.
@@ -185,6 +199,8 @@ func (g *Governor) list() ([]*run, error) {
 
 func isOperationError(err error) bool {
 	if err == nil || errors.Is(err, ErrNotMember) || errors.Is(err, ErrDepth) ||
+		errors.Is(err, ErrTenantMismatch) || errors.Is(err, ErrDelegationCycle) ||
+		errors.Is(err, ErrDelegationConflict) || errors.Is(err, ErrDelegationLineage) ||
 		errors.Is(err, ErrUnknownRun) || errors.Is(err, ErrUserMismatch) ||
 		errors.Is(err, ErrUnknownApproval) {
 		return false
@@ -220,8 +236,11 @@ func (g *Governor) Enter(rc runctx.Context) (Entry, error) {
 			now := g.now()
 			r = &run{
 				id: rc.RunID, root: rc.AgentID, user: rc.UserID,
+				userIssuer: rc.UserIssuer, userSubject: rc.UserSubject, userVerified: rc.UserVerified,
+				tenantID: rc.TenantID, rootApplicationID: rc.ApplicationID,
 				limits:    g.cfg.LimitsFor(rc.AgentID),
 				members:   map[string]int{rc.AgentID: 0},
+				parents:   map[string]string{rc.AgentID: ""},
 				started:   now,
 				approvals: map[string]*Approval{},
 				dedup:     map[string]cached{},
@@ -231,17 +250,20 @@ func (g *Governor) Enter(rc runctx.Context) (Entry, error) {
 		if !member {
 			return r, ErrNotMember
 		}
+		if g.cfg.Authorization.Policy != "" && rc.TenantID != r.tenantID {
+			return r, ErrTenantMismatch
+		}
 		// Unverified callers inherit the run's user; a verified caller must be
 		// that user.
-		if rc.UserVerified && rc.UserID != r.user {
+		if rc.UserVerified && (rc.UserID != r.user || rc.UserIssuer != r.userIssuer || rc.UserSubject != r.userSubject) {
 			return r, ErrUserMismatch
 		}
 		r.seen = g.now()
 		if r.limits.MaxDelegationDepth > 0 && d > r.limits.MaxDelegationDepth {
-			entry = Entry{Depth: d, UserID: r.user}
+			entry = r.entry(rc.AgentID, d)
 			return r, ErrDepth
 		}
-		entry = Entry{Depth: d, UserID: r.user}
+		entry = r.entry(rc.AgentID, d)
 		return r, nil
 	})
 	return entry, err
@@ -261,7 +283,38 @@ func (g *Governor) Member(runID, agentID string) (Entry, bool, error) {
 	if !ok {
 		return Entry{}, false, nil
 	}
-	return Entry{Depth: d, UserID: r.user}, true, nil
+	return r.entry(agentID, d), true, nil
+}
+
+func (r *run) entry(agentID string, depth int) Entry {
+	ancestors, known := r.ancestors(agentID)
+	return Entry{
+		RootAgentID: r.root,
+		Depth:       depth, UserID: r.user, UserIssuer: r.userIssuer, UserSubject: r.userSubject,
+		UserVerified: r.userVerified, TenantID: r.tenantID, RootApplicationID: r.rootApplicationID,
+		ParentAgentID: r.parents[agentID], Ancestors: ancestors, LineageKnown: known,
+	}
+}
+
+func (r *run) ancestors(agentID string) ([]string, bool) {
+	if agentID == r.root {
+		return nil, true
+	}
+	var reverse []string
+	seen := map[string]bool{agentID: true}
+	for current := agentID; current != r.root; {
+		parent, ok := r.parents[current]
+		if !ok || parent == "" || seen[parent] {
+			return nil, false
+		}
+		seen[parent] = true
+		reverse = append(reverse, parent)
+		current = parent
+	}
+	for left, right := 0, len(reverse)-1; left < right; left, right = left+1, right-1 {
+		reverse[left], reverse[right] = reverse[right], reverse[left]
+	}
+	return reverse, true
 }
 
 // Begin admits one governed call and returns its step number. warn is set
@@ -377,14 +430,51 @@ func (g *Governor) Limits(runID string) (config.Limits, error) {
 
 // Delegate admits peer into the run at the given depth, so the peer's own
 // calls through the gateway share this run's budget.
-func (g *Governor) Delegate(runID, peer string, depth int) error {
+func (g *Governor) Delegate(runID, parent, peer string, depth int) error {
 	return g.update(runID, func(r *run) (*run, error) {
 		if r == nil {
 			return nil, ErrUnknownRun
 		}
-		if d, ok := r.members[peer]; !ok || depth < d {
-			r.members[peer] = depth
+		parentDepth, ok := r.members[parent]
+		if !ok {
+			return r, ErrNotMember
 		}
+		lineageRequired := g.cfg.Authorization.Policy != "" || g.cfg.Authorization.AgentRevocation
+		ancestors, known := r.ancestors(parent)
+		if lineageRequired && !known {
+			return r, ErrDelegationLineage
+		}
+		if depth != parentDepth+1 {
+			return r, ErrDepth
+		}
+		if peer == parent || peer == r.root {
+			return r, ErrDelegationCycle
+		}
+		for _, ancestor := range ancestors {
+			if ancestor == peer {
+				return r, ErrDelegationCycle
+			}
+		}
+		if existingDepth, exists := r.members[peer]; exists {
+			existingParent, parentKnown := r.parents[peer]
+			if !parentKnown {
+				if lineageRequired {
+					return r, ErrDelegationLineage
+				}
+				if depth < existingDepth {
+					r.members[peer] = depth
+				}
+				return r, nil
+			}
+			if existingParent != parent {
+				return r, ErrDelegationConflict
+			}
+			if depth < existingDepth {
+				r.members[peer] = depth
+			}
+			return r, nil
+		}
+		r.members[peer], r.parents[peer] = depth, parent
 		return r, nil
 	})
 }

@@ -114,6 +114,34 @@ func TestRedisRunStepBudgetIsAtomicAcrossGovernors(t *testing.T) {
 	}
 }
 
+func TestRedisPreservesDelegationLineageAndVerifiedIdentity(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+
+	cfg := testCfg(t, base)
+	first := NewRedis(cfg, client, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	second := NewRedis(cfg, client, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	root := runctx.Context{
+		RunID: "lineage", AgentID: "a", TenantID: "tenant-a", ApplicationID: "app-a",
+		UserID: "alice", UserIssuer: "https://idp.example", UserSubject: "sub-alice", UserVerified: true,
+	}
+	if _, err := first.Enter(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Delegate("lineage", "a", "b", 1); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := second.Enter(runctx.Context{RunID: "lineage", AgentID: "b", TenantID: "tenant-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !entry.LineageKnown || entry.ParentAgentID != "a" || entry.UserIssuer != "https://idp.example" ||
+		entry.UserSubject != "sub-alice" || !entry.UserVerified || entry.RootApplicationID != "app-a" {
+		t.Fatalf("Redis-restored entry: %+v", entry)
+	}
+}
+
 func TestRedisStateFailuresFailClosed(t *testing.T) {
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})

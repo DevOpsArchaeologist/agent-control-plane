@@ -180,6 +180,44 @@ func TestEveryEventBecomesALogRecord(t *testing.T) {
 	})
 }
 
+func TestAuthorizationLogCarriesIdentityAndPolicyDecision(t *testing.T) {
+	event := ledger.Event{
+		Type: ledger.AuthorizationAllow, RunID: "run-1", AgentID: "child",
+		RootAgentID: "root", ParentAgentID: "parent", TenantID: "tenant-a",
+		ApplicationID: "app-b", RootApplicationID: "app-a",
+		UserIssuer: "https://idp.example", UserSubject: "subject-1",
+		DecisionID: "decision-1", PolicyVersion: "policy-1",
+	}
+	var payload struct {
+		ResourceLogs []struct {
+			ScopeLogs []struct {
+				LogRecords []struct {
+					Attributes []kv `json:"attributes"`
+				} `json:"logRecords"`
+			} `json:"scopeLogs"`
+		} `json:"resourceLogs"`
+	}
+	if err := json.Unmarshal(Logs([]ledger.Event{event}), &payload); err != nil {
+		t.Fatal(err)
+	}
+	attrs := payload.ResourceLogs[0].ScopeLogs[0].LogRecords[0].Attributes
+	for key, want := range map[string]string{
+		"agentgw.root_agent_id":       "root",
+		"agentgw.parent_agent_id":     "parent",
+		"agentgw.tenant_id":           "tenant-a",
+		"agentgw.application_id":      "app-b",
+		"agentgw.root_application_id": "app-a",
+		"agentgw.user_issuer":         "https://idp.example",
+		"agentgw.user_subject":        "subject-1",
+		"agentgw.decision_id":         "decision-1",
+		"agentgw.policy_version":      "policy-1",
+	} {
+		if got := attrOf(attrs, key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+}
+
 type collector struct {
 	srv   *httptest.Server
 	mu    sync.Mutex

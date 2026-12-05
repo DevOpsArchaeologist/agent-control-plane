@@ -22,6 +22,7 @@ import (
 
 	"agentgw/internal/alert"
 	"agentgw/internal/authn"
+	"agentgw/internal/authorization"
 	"agentgw/internal/awsauth"
 	"agentgw/internal/cache"
 	"agentgw/internal/config"
@@ -67,6 +68,7 @@ const (
 type Server struct {
 	cfg    *config.Config
 	auth   *runctx.Authenticator
+	authz  *authorization.Engine
 	gov    *governor.Governor
 	led    *ledger.Ledger
 	rt     *router.Router
@@ -97,23 +99,28 @@ type Server struct {
 
 // New wires a gateway server.
 func New(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
-	led *ledger.Ledger, rt *router.Router, log *slog.Logger) *Server {
+	led *ledger.Ledger, rt *router.Router, log *slog.Logger) (*Server, error) {
 	return newServer(cfg, auth, gov, led, rt, log, quota.FromConfig(cfg.Quotas, time.Now),
-		ratelimit.FromConfig(cfg.RateLimits, time.Now))
+		ratelimit.FromConfig(cfg.RateLimits, time.Now), nil)
 }
 
 // NewWithRedis builds a gateway whose quota usage and rate limits are shared
 // through Redis.
 func NewWithRedis(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
-	led *ledger.Ledger, rt *router.Router, log *slog.Logger, client redis.UniversalClient) *Server {
+	led *ledger.Ledger, rt *router.Router, log *slog.Logger, client redis.UniversalClient) (*Server, error) {
 	return newServer(cfg, auth, gov, led, rt, log, quota.FromConfigRedis(cfg.Quotas, time.Now, client),
-		ratelimit.FromConfigRedis(cfg.RateLimits, time.Now, client))
+		ratelimit.FromConfigRedis(cfg.RateLimits, time.Now, client), client)
 }
 
 func newServer(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Governor,
-	led *ledger.Ledger, rt *router.Router, log *slog.Logger, quotas *quota.Tracker, limits *ratelimit.Limiter) *Server {
+	led *ledger.Ledger, rt *router.Router, log *slog.Logger, quotas *quota.Tracker, limits *ratelimit.Limiter,
+	redisClient redis.UniversalClient) (*Server, error) {
+	authz, err := authorization.New(cfg, redisClient)
+	if err != nil {
+		return nil, err
+	}
 	s := &Server{
-		cfg: cfg, auth: auth, gov: gov, led: led, rt: rt, log: log,
+		cfg: cfg, auth: auth, authz: authz, gov: gov, led: led, rt: rt, log: log,
 		client: &http.Client{Transport: &http.Transport{
 			Proxy:               http.ProxyFromEnvironment,
 			MaxIdleConnsPerHost: 64,
@@ -147,7 +154,7 @@ func newServer(cfg *config.Config, auth *runctx.Authenticator, gov *governor.Gov
 	if len(cfg.UserAuth.Issuers) > 0 {
 		s.users = authn.New(cfg.UserAuth.Issuers, nil)
 	}
-	return s
+	return s, nil
 }
 
 // Handler returns the data-plane HTTP handler.
@@ -214,9 +221,13 @@ func (s *Server) stateUnavailable(w http.ResponseWriter, c *call, target, route,
 
 // call is an authenticated request bound to a run.
 type call struct {
-	rc    runctx.Context
-	agent *config.Agent
-	depth int
+	rc                runctx.Context
+	agent             *config.Agent
+	depth             int
+	rootAgentID       string
+	rootApplicationID string
+	ancestors         []string
+	lineageKnown      bool
 	// stateDown is set when shared state could not be reached on entry;
 	// each route then decides whether to refuse or go ahead.
 	stateDown bool
@@ -245,6 +256,8 @@ func (s *Server) identify(w http.ResponseWriter, r *http.Request) *call {
 		return nil
 	}
 	rc := runctx.FromRequest(r, id)
+	rc.TenantID = agent.TenantID
+	rc.ApplicationID = agent.ApplicationID
 	w.Header().Set(runctx.HeaderRunID, rc.RunID)
 	if s.users != nil && !s.verifyUser(w, r, &rc) {
 		return nil
@@ -253,6 +266,10 @@ func (s *Server) identify(w http.ResponseWriter, r *http.Request) *call {
 	entry, err := s.gov.Enter(rc)
 	if err != nil {
 		if errors.Is(err, governor.ErrStateUnavailable) {
+			if s.authz.RevocationEnabled() {
+				httpError(w, http.StatusServiceUnavailable, "authorization_state_unavailable", "agent revocation state cannot be checked without shared run state")
+				return nil
+			}
 			if s.cfg.AnyFailOpen() {
 				// The route decides; calls that need run state on a
 				// closed route are still refused there.
@@ -268,6 +285,35 @@ func (s *Server) identify(w http.ResponseWriter, r *http.Request) *call {
 	}
 	c.depth = entry.Depth
 	c.rc.UserID = entry.UserID
+	c.rc.UserIssuer = entry.UserIssuer
+	c.rc.UserSubject = entry.UserSubject
+	c.rc.UserVerified = entry.UserVerified
+	c.rc.TenantID = entry.TenantID
+	c.rc.ParentAgent = entry.ParentAgentID
+	c.rootAgentID = entry.RootAgentID
+	c.rootApplicationID = entry.RootApplicationID
+	c.ancestors = entry.Ancestors
+	c.lineageKnown = entry.LineageKnown
+	participants := append(append([]string(nil), entry.Ancestors...), id)
+	if (s.authz.Enabled() && (entry.TenantID == "" || entry.RootApplicationID == "")) ||
+		(s.authz.RevocationEnabled() && !entry.LineageKnown) {
+		s.record(c, ledger.Event{Type: ledger.AuthorizationDeny, Reason: "authorization context is incomplete"})
+		httpError(w, http.StatusForbidden, "authorization_context_incomplete", "run identity or delegation lineage is incomplete")
+		return nil
+	}
+	if s.authz.RevocationEnabled() {
+		revoked, err := s.authz.CheckActive(r.Context(), participants)
+		if err != nil {
+			httpError(w, http.StatusServiceUnavailable, "authorization_state_unavailable", "agent revocation state cannot be accessed")
+			return nil
+		}
+		if revoked != "" {
+			s.record(c, ledger.Event{Type: ledger.AuthorizationDeny, Reason: "agent or delegating ancestor is revoked",
+				Detail: map[string]any{"revoked_agent_id": revoked}})
+			httpError(w, http.StatusForbidden, "agent_revoked", "agent or delegating ancestor has been revoked")
+			return nil
+		}
+	}
 	return c
 }
 
@@ -276,6 +322,7 @@ func (s *Server) identify(w http.ResponseWriter, r *http.Request) *call {
 // act for the run's user. On failure it writes the response.
 func (s *Server) verifyUser(w http.ResponseWriter, r *http.Request, rc *runctx.Context) bool {
 	rc.UserID, rc.UserVerified = "", false
+	rc.UserIssuer, rc.UserSubject = "", ""
 	raw := strings.TrimSpace(strings.TrimPrefix(r.Header.Get(s.cfg.UserAuth.Header), "Bearer "))
 	if raw == "" {
 		if !s.cfg.UserAuth.Required {
@@ -307,6 +354,7 @@ func (s *Server) verifyUser(w http.ResponseWriter, r *http.Request, rc *runctx.C
 		return false
 	}
 	rc.UserID, rc.UserVerified = user, true
+	rc.UserIssuer, rc.UserSubject = id.Issuer, id.Subject
 	return true
 }
 
@@ -326,10 +374,20 @@ func validUser(s string) bool {
 
 // record fills run identity on an event and appends it to the ledger.
 func (s *Server) record(c *call, e ledger.Event) {
+	_ = s.recordChecked(c, e)
+}
+
+func (s *Server) recordChecked(c *call, e ledger.Event) error {
 	e.RunID, e.AgentID, e.UserID, e.TraceParent = c.rc.RunID, c.rc.AgentID, c.rc.UserID, c.rc.TraceParent
+	e.RootAgentID, e.ParentAgentID = c.rootAgentID, c.rc.ParentAgent
+	e.TenantID, e.ApplicationID = c.rc.TenantID, c.rc.ApplicationID
+	e.RootApplicationID = c.rootApplicationID
+	e.UserIssuer, e.UserSubject = c.rc.UserIssuer, c.rc.UserSubject
 	if err := s.led.Record(e); err != nil {
 		s.log.Error("ledger write failed", "err", err, "run_id", e.RunID, "type", e.Type)
+		return err
 	}
+	return nil
 }
 
 // halted records a governor rejection. It returns true if err was a halt.
@@ -457,6 +515,10 @@ func (s *Server) Quotas() *quota.Tracker { return s.quotas }
 
 // ModelActivity exposes process-local model activity to the admin metrics.
 func (s *Server) ModelActivity() *inflight.Tracker { return s.activity }
+
+// Authorization exposes the agent authorization and revocation service to
+// the authenticated admin API.
+func (s *Server) Authorization() *authorization.Engine { return s.authz }
 
 // overQuota refuses a call when a quota is used up. It records the refusal
 // and writes an HTTP 429, or a JSON-RPC error when rpcID is not nil, and

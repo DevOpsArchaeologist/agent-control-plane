@@ -16,48 +16,61 @@ import (
 
 // Event types.
 const (
-	LLMCall          = "llm.call"
-	ContextTrimmed   = "llm.context_trimmed"
-	ContextSummary   = "llm.context_summarized"
-	ContextOverflow  = "llm.context_overflow"
-	ToolCall         = "tool.call"
-	ServiceCall      = "service.call"
-	ToolDedup        = "tool.dedup"
-	ToolPinMismatch  = "tool.pin_mismatch"
-	QuotaExceeded    = "quota.exceeded"
-	RateLimited      = "rate_limit.exceeded"
-	BudgetAlert      = "budget.alert"
-	A2ACall          = "a2a.call"
-	PolicyDeny       = "policy.deny"
-	ApprovalRequired = "approval.required"
-	GovernorHalt     = "governor.halt"
-	LoopWarn         = "governor.loop_warn"
-	PIIRedacted      = "guardrail.pii_redacted"
-	GuardrailBlocked = "guardrail.blocked"
-	GuardrailFlagged = "guardrail.flagged"
-	AdminHalt        = "admin.halt"
-	StateUnavailable = "state.unavailable"
+	LLMCall            = "llm.call"
+	ContextTrimmed     = "llm.context_trimmed"
+	ContextSummary     = "llm.context_summarized"
+	ContextOverflow    = "llm.context_overflow"
+	ToolCall           = "tool.call"
+	ServiceCall        = "service.call"
+	ToolDedup          = "tool.dedup"
+	ToolPinMismatch    = "tool.pin_mismatch"
+	QuotaExceeded      = "quota.exceeded"
+	RateLimited        = "rate_limit.exceeded"
+	BudgetAlert        = "budget.alert"
+	A2ACall            = "a2a.call"
+	PolicyDeny         = "policy.deny"
+	AuthorizationAllow = "authorization.allow"
+	AuthorizationDeny  = "authorization.deny"
+	AgentRevoked       = "agent.revoked"
+	AgentRestored      = "agent.restored"
+	ApprovalRequired   = "approval.required"
+	GovernorHalt       = "governor.halt"
+	LoopWarn           = "governor.loop_warn"
+	PIIRedacted        = "guardrail.pii_redacted"
+	GuardrailBlocked   = "guardrail.blocked"
+	GuardrailFlagged   = "guardrail.flagged"
+	AdminHalt          = "admin.halt"
+	StateUnavailable   = "state.unavailable"
 )
 
 // Event is one immutable ledger entry.
 type Event struct {
-	Time        time.Time      `json:"ts"`
-	Type        string         `json:"type"`
-	RunID       string         `json:"run_id"`
-	AgentID     string         `json:"agent_id"`
-	UserID      string         `json:"user_id,omitempty"`
-	Step        int            `json:"step,omitempty"`
-	Target      string         `json:"target,omitempty"` // model, server/tool or peer
-	Backend     string         `json:"backend,omitempty"`
-	Fingerprint string         `json:"fingerprint,omitempty"`
-	TokensIn    int64          `json:"tokens_in,omitempty"`
-	TokensOut   int64          `json:"tokens_out,omitempty"`
-	CostUSD     float64        `json:"cost_usd,omitempty"`
-	LatencyMS   int64          `json:"latency_ms,omitempty"`
-	Status      string         `json:"status,omitempty"`
-	Reason      string         `json:"reason,omitempty"`
-	TraceParent string         `json:"traceparent,omitempty"`
-	Detail      map[string]any `json:"detail,omitempty"`
+	Time              time.Time      `json:"ts"`
+	Type              string         `json:"type"`
+	RunID             string         `json:"run_id"`
+	AgentID           string         `json:"agent_id"`
+	RootAgentID       string         `json:"root_agent_id,omitempty"`
+	ParentAgentID     string         `json:"parent_agent_id,omitempty"`
+	TenantID          string         `json:"tenant_id,omitempty"`
+	ApplicationID     string         `json:"application_id,omitempty"`
+	RootApplicationID string         `json:"root_application_id,omitempty"`
+	UserID            string         `json:"user_id,omitempty"`
+	UserIssuer        string         `json:"user_issuer,omitempty"`
+	UserSubject       string         `json:"user_subject,omitempty"`
+	DecisionID        string         `json:"decision_id,omitempty"`
+	PolicyVersion     string         `json:"policy_version,omitempty"`
+	Step              int            `json:"step,omitempty"`
+	Target            string         `json:"target,omitempty"` // model, server/tool or peer
+	Backend           string         `json:"backend,omitempty"`
+	Fingerprint       string         `json:"fingerprint,omitempty"`
+	TokensIn          int64          `json:"tokens_in,omitempty"`
+	TokensOut         int64          `json:"tokens_out,omitempty"`
+	CostUSD           float64        `json:"cost_usd,omitempty"`
+	LatencyMS         int64          `json:"latency_ms,omitempty"`
+	Status            string         `json:"status,omitempty"`
+	Reason            string         `json:"reason,omitempty"`
+	TraceParent       string         `json:"traceparent,omitempty"`
+	Detail            map[string]any `json:"detail,omitempty"`
 }
 
 // Sink persists events.

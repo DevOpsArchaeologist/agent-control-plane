@@ -528,3 +528,41 @@ func TestAWSAuthValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthorizationRequiresTenantAndApplication(t *testing.T) {
+	policy := `package agentgw.authz
+import rego.v1
+default allow := false
+`
+	if _, err := Parse([]byte(`auth: {mode: header}
+agents: [{id: reader}]
+authorization:
+  policy: |
+` + indent(policy, "    "))); err == nil || !strings.Contains(err.Error(), "tenant_id and application_id are required") {
+		t.Fatalf("authorization policy without trusted agent context: %v", err)
+	}
+
+	cfg, err := Parse([]byte(`auth: {mode: header}
+agents: [{id: reader, tenant_id: tenant-a, application_id: app-a}]
+authorization:
+  policy: |
+` + indent(policy, "    ")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Authorization.Policy == "" || cfg.Agents[0].TenantID != "tenant-a" {
+		t.Fatalf("authorization context was not parsed: %+v", cfg.Authorization)
+	}
+
+	if _, err := Parse([]byte(`auth: {mode: header}
+agents: [{id: reader}]
+authorization:
+  policy: "   "
+`)); err == nil || !strings.Contains(err.Error(), "authorization.policy must not be blank") {
+		t.Fatalf("blank authorization policy: %v", err)
+	}
+}
+
+func indent(s, prefix string) string {
+	return prefix + strings.ReplaceAll(strings.TrimSuffix(s, "\n"), "\n", "\n"+prefix) + "\n"
+}

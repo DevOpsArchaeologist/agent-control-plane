@@ -39,7 +39,7 @@ func (s *Server) handleA2A(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusNotFound, "unknown_peer", "unknown A2A peer "+strconv.Quote(name))
 		return
 	}
-	if !policy.Peer(c.agent, name) &&
+	if !s.authz.Enabled() && !policy.Peer(c.agent, name) &&
 		s.deny(w, c, "policy", ledger.Event{Type: ledger.PolicyDeny, Target: name, Reason: "a2a peer not allowed"}) {
 		httpError(w, http.StatusForbidden, "policy_denied", "agent "+c.agent.ID+" may not delegate to "+name)
 		return
@@ -54,8 +54,43 @@ func (s *Server) handleA2A(w http.ResponseWriter, r *http.Request) {
 			httpError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
-		if json.Unmarshal(body, &req) == nil && a2aGoverned[req.Method] {
+		if err := json.Unmarshal(body, &req); err != nil && s.authz.Enabled() {
+			httpError(w, http.StatusBadRequest, "invalid_request", "body is not a valid JSON-RPC message")
+			return
+		}
+		if req.Method != "" && a2aGoverned[req.Method] {
 			governed = true
+		}
+	}
+	if s.authz.Enabled() {
+		method := req.Method
+		if method == "" {
+			method = "http:" + r.Method
+		}
+		decision, err := s.authorizeA2A(r.Context(), c, name, method, req.Params)
+		if err != nil {
+			s.record(c, ledger.Event{Type: ledger.AuthorizationDeny, Target: name,
+				Reason: "authorization policy evaluation failed", PolicyVersion: decision.policyVersion})
+			s.log.Error("authorization policy evaluation failed", "err", err, "target", name, "run_id", c.rc.RunID)
+			httpError(w, http.StatusServiceUnavailable, "authorization_unavailable", "authorization policy could not be evaluated")
+			return
+		}
+		if !decision.allowed {
+			s.record(c, ledger.Event{Type: ledger.AuthorizationDeny, Target: name,
+				DecisionID: decision.decisionID, PolicyVersion: decision.policyVersion, Reason: decision.reason,
+				Detail: map[string]any{"authorities": decision.authorities, "method": method}})
+			if r.Method == http.MethodPost {
+				rpcError(w, req.ID, rpcPolicyDenied, "authorization denied: "+decision.reason, nil)
+			} else {
+				httpError(w, http.StatusForbidden, "authorization_denied", "authorization denied")
+			}
+			return
+		}
+		if err := s.recordChecked(c, ledger.Event{Type: ledger.AuthorizationAllow, Target: name,
+			DecisionID: decision.decisionID, PolicyVersion: decision.policyVersion,
+			Detail: map[string]any{"authorities": decision.authorities, "method": method}}); err != nil {
+			httpError(w, http.StatusServiceUnavailable, "audit_unavailable", "authorization decision could not be recorded")
+			return
 		}
 	}
 
@@ -101,10 +136,17 @@ func (s *Server) handleA2A(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(HeaderWarning, warn)
 			s.record(c, ledger.Event{Type: ledger.LoopWarn, Step: step, Target: name, Reason: warn})
 		}
-		if err := s.gov.Delegate(c.rc.RunID, name, depth); err != nil {
-			if errors.Is(err, governor.ErrStateUnavailable) {
+		if err := s.gov.Delegate(c.rc.RunID, c.rc.AgentID, name, depth); err != nil {
+			switch {
+			case errors.Is(err, governor.ErrStateUnavailable):
 				httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
-			} else {
+			case errors.Is(err, governor.ErrDelegationCycle) ||
+				errors.Is(err, governor.ErrDelegationConflict) ||
+				errors.Is(err, governor.ErrDelegationLineage) ||
+				errors.Is(err, governor.ErrTenantMismatch):
+				s.record(c, ledger.Event{Type: ledger.PolicyDeny, Target: name, Reason: err.Error()})
+				rpcError(w, req.ID, rpcPolicyDenied, err.Error(), nil)
+			default:
 				rpcError(w, req.ID, -32603, err.Error(), nil)
 			}
 			return

@@ -174,18 +174,22 @@ type storedApproval struct {
 }
 
 type storedRun struct {
-	ID, Root, User   string
-	Limits           storedLimits
-	Members          map[string]int
-	Started, Seen    time.Time
-	Steps, Tools     int
-	TokIn, TokOut    int64
-	Cost             float64
-	Halted           string
-	ConsecErr        int
-	LLMHist, ActHist []string
-	Approvals        map[string]storedApproval
-	Dedup            map[string]storedCached
+	ID, Root, User              string
+	UserIssuer, UserSubject     string
+	TenantID, RootApplicationID string
+	UserVerified                bool
+	Limits                      storedLimits
+	Members                     map[string]int
+	Parents                     map[string]string
+	Started, Seen               time.Time
+	Steps, Tools                int
+	TokIn, TokOut               int64
+	Cost                        float64
+	Halted                      string
+	ConsecErr                   int
+	LLMHist, ActHist            []string
+	Approvals                   map[string]storedApproval
+	Dedup                       map[string]storedCached
 }
 
 type storedCached struct {
@@ -212,11 +216,13 @@ func marshalRun(r *run) ([]byte, error) {
 		dedup[key] = storedCached{Body: c.body, ContentType: c.ctype}
 	}
 	state := storedRun{
-		ID: r.id, Root: r.root, User: r.user, Limits: storedLimits{
+		ID: r.id, Root: r.root, User: r.user, UserIssuer: r.userIssuer, UserSubject: r.userSubject,
+		TenantID: r.tenantID, RootApplicationID: r.rootApplicationID, UserVerified: r.userVerified,
+		Limits: storedLimits{
 			MaxSteps: r.limits.MaxSteps, MaxToolCalls: r.limits.MaxToolCalls,
 			MaxTokens: r.limits.MaxTokens, MaxCostUSD: r.limits.MaxCostUSD,
 			MaxDuration: int64(r.limits.MaxDuration.Duration), MaxDelegationDepth: r.limits.MaxDelegationDepth,
-		}, Members: r.members,
+		}, Members: r.members, Parents: r.parents,
 		Started: r.started, Seen: r.seen, Steps: r.steps, Tools: r.tools,
 		TokIn: r.tokIn, TokOut: r.tokOut, Cost: r.cost, Halted: r.halted,
 		ConsecErr: r.consecErr, LLMHist: r.llmHist, ActHist: r.actHist,
@@ -231,13 +237,15 @@ func unmarshalRun(raw []byte) (*run, error) {
 		return nil, fmt.Errorf("decode Redis run state: %w", err)
 	}
 	r := &run{
-		id: state.ID, root: state.Root, user: state.User, limits: config.Limits{
+		id: state.ID, root: state.Root, user: state.User,
+		userIssuer: state.UserIssuer, userSubject: state.UserSubject, userVerified: state.UserVerified,
+		tenantID: state.TenantID, rootApplicationID: state.RootApplicationID, limits: config.Limits{
 			MaxSteps: state.Limits.MaxSteps, MaxToolCalls: state.Limits.MaxToolCalls,
 			MaxTokens: state.Limits.MaxTokens, MaxCostUSD: state.Limits.MaxCostUSD,
 			MaxDuration:        config.Duration{Duration: time.Duration(state.Limits.MaxDuration)},
 			MaxDelegationDepth: state.Limits.MaxDelegationDepth,
 		},
-		members: state.Members, started: state.Started, seen: state.Seen,
+		members: state.Members, parents: state.Parents, started: state.Started, seen: state.Seen,
 		steps: state.Steps, tools: state.Tools, tokIn: state.TokIn, tokOut: state.TokOut,
 		cost: state.Cost, halted: state.Halted, consecErr: state.ConsecErr,
 		llmHist: state.LLMHist, actHist: state.ActHist,
@@ -249,6 +257,9 @@ func unmarshalRun(raw []byte) (*run, error) {
 	}
 	if r.members == nil {
 		r.members = map[string]int{}
+	}
+	if r.parents == nil {
+		r.parents = map[string]string{}
 	}
 	if r.approvals == nil {
 		r.approvals = map[string]*Approval{}
@@ -266,6 +277,10 @@ func cloneRun(r *run) *run {
 	copy.members = make(map[string]int, len(r.members))
 	for id, depth := range r.members {
 		copy.members[id] = depth
+	}
+	copy.parents = make(map[string]string, len(r.parents))
+	for id, parent := range r.parents {
+		copy.parents[id] = parent
 	}
 	copy.approvals = make(map[string]*Approval, len(r.approvals))
 	for id, approval := range r.approvals {

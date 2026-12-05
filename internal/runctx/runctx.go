@@ -36,9 +36,13 @@ var validID = regexp.MustCompile(`^[A-Za-z0-9._:\-]{1,128}$`)
 
 // Context identifies one hop of an agent run.
 type Context struct {
-	RunID   string
-	AgentID string
-	UserID  string
+	RunID         string
+	AgentID       string
+	TenantID      string
+	ApplicationID string
+	UserID        string
+	UserIssuer    string
+	UserSubject   string
 	// UserVerified is set when UserID comes from a verified user token
 	// rather than the unauthenticated X-Agent-User header.
 	UserVerified bool

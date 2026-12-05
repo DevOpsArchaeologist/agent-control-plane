@@ -199,7 +199,12 @@ func warning(typ string) bool {
 func eventAttrs(e ledger.Event) []attr {
 	as := []attr{str("agentgw.run_id", e.RunID), str("agentgw.agent_id", e.AgentID)}
 	for _, f := range []struct{ k, v string }{
-		{"agentgw.user_id", e.UserID}, {"agentgw.target", e.Target}, {"agentgw.backend", e.Backend},
+		{"agentgw.root_agent_id", e.RootAgentID}, {"agentgw.parent_agent_id", e.ParentAgentID},
+		{"agentgw.tenant_id", e.TenantID}, {"agentgw.application_id", e.ApplicationID},
+		{"agentgw.root_application_id", e.RootApplicationID}, {"agentgw.user_id", e.UserID},
+		{"agentgw.user_issuer", e.UserIssuer}, {"agentgw.user_subject", e.UserSubject},
+		{"agentgw.decision_id", e.DecisionID}, {"agentgw.policy_version", e.PolicyVersion},
+		{"agentgw.target", e.Target}, {"agentgw.backend", e.Backend},
 		{"agentgw.status", e.Status}, {"agentgw.reason", e.Reason}, {"agentgw.fingerprint", e.Fingerprint},
 	} {
 		if f.v != "" {

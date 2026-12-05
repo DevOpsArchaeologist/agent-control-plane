@@ -98,33 +98,63 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, c *call, sr
 		}
 	}
 
-	switch policy.Tool(c.agent, target) {
-	case policy.Deny:
-		if s.deny(w, c, "policy", ledger.Event{Type: ledger.PolicyDeny, Target: target, Fingerprint: fp, Reason: "tool not allowed"}) {
-			rpcError(w, req.ID, rpcPolicyDenied, "policy denied: agent "+c.agent.ID+" may not call "+target, nil)
-			return
-		}
-	case policy.RequireApproval:
-		if s.cfg.Enforcement.Audits("policy") {
-			s.deny(w, c, "policy", ledger.Event{Type: ledger.ApprovalRequired, Target: target, Fingerprint: fp})
-			break
-		}
-		id, approved, err := s.gov.RequestApproval(c.rc.RunID, target, fp)
+	requireApproval := false
+	if s.authz.Enabled() {
+		decision, err := s.authorizeTool(r.Context(), c, srv.Name, p.Name, p.Arguments)
 		if err != nil {
-			if errors.Is(err, governor.ErrStateUnavailable) {
-				httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
-			} else {
-				rpcError(w, req.ID, -32603, err.Error(), nil)
-			}
+			s.record(c, ledger.Event{Type: ledger.AuthorizationDeny, Target: target, Fingerprint: fp,
+				Reason: "authorization policy evaluation failed", PolicyVersion: decision.policyVersion})
+			s.log.Error("authorization policy evaluation failed", "err", err, "target", target, "run_id", c.rc.RunID)
+			httpError(w, http.StatusServiceUnavailable, "authorization_unavailable", "authorization policy could not be evaluated")
 			return
 		}
-		if !approved {
-			s.record(c, ledger.Event{Type: ledger.ApprovalRequired, Target: target, Fingerprint: fp,
-				Detail: map[string]any{"approval_id": id}})
-			rpcError(w, req.ID, rpcApprovalRequired,
-				"human approval required for "+target+"; retry the identical call after approval",
-				map[string]any{"approval_id": id, "run_id": c.rc.RunID})
+		if !decision.allowed {
+			s.record(c, ledger.Event{Type: ledger.AuthorizationDeny, Target: target, Fingerprint: fp,
+				DecisionID: decision.decisionID, PolicyVersion: decision.policyVersion, Reason: decision.reason,
+				Detail: map[string]any{"authorities": decision.authorities}})
+			rpcError(w, req.ID, rpcPolicyDenied, "authorization denied: "+decision.reason, nil)
 			return
+		}
+		if err := s.recordChecked(c, ledger.Event{Type: ledger.AuthorizationAllow, Target: target, Fingerprint: fp,
+			DecisionID: decision.decisionID, PolicyVersion: decision.policyVersion,
+			Detail: map[string]any{"authorities": decision.authorities}}); err != nil {
+			httpError(w, http.StatusServiceUnavailable, "audit_unavailable", "authorization decision could not be recorded")
+			return
+		}
+		requireApproval = decision.requireApproval
+	} else {
+		switch policy.Tool(c.agent, target) {
+		case policy.Deny:
+			if s.deny(w, c, "policy", ledger.Event{Type: ledger.PolicyDeny, Target: target, Fingerprint: fp, Reason: "tool not allowed"}) {
+				rpcError(w, req.ID, rpcPolicyDenied, "policy denied: agent "+c.agent.ID+" may not call "+target, nil)
+				return
+			}
+		case policy.RequireApproval:
+			requireApproval = true
+		}
+	}
+
+	if requireApproval {
+		if !s.authz.Enabled() && s.cfg.Enforcement.Audits("policy") {
+			s.deny(w, c, "policy", ledger.Event{Type: ledger.ApprovalRequired, Target: target, Fingerprint: fp})
+		} else {
+			id, approved, err := s.gov.RequestApproval(c.rc.RunID, target, fp)
+			if err != nil {
+				if errors.Is(err, governor.ErrStateUnavailable) {
+					httpError(w, http.StatusServiceUnavailable, "state_unavailable", "shared run state cannot be accessed")
+				} else {
+					rpcError(w, req.ID, -32603, err.Error(), nil)
+				}
+				return
+			}
+			if !approved {
+				s.record(c, ledger.Event{Type: ledger.ApprovalRequired, Target: target, Fingerprint: fp,
+					Detail: map[string]any{"approval_id": id}})
+				rpcError(w, req.ID, rpcApprovalRequired,
+					"human approval required for "+target+"; retry the identical call after approval",
+					map[string]any{"approval_id": id, "run_id": c.rc.RunID})
+				return
+			}
 		}
 	}
 

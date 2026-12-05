@@ -80,7 +80,10 @@ models:
 		b.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	gw := New(cfg, auth, governor.New(cfg), ledger.New(nil), router.New(cfg), log)
+	gw, err := New(cfg, auth, governor.New(cfg), ledger.New(nil), router.New(cfg), log)
+	if err != nil {
+		b.Fatal(err)
+	}
 	b.Cleanup(gw.Close)
 	srv := httptest.NewServer(gw.Handler())
 	b.Cleanup(srv.Close)

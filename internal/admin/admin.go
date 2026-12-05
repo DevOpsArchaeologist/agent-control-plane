@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"agentgw/internal/authorization"
 	"agentgw/internal/governor"
 	"agentgw/internal/inflight"
 	"agentgw/internal/ledger"
@@ -30,6 +31,7 @@ type Server struct {
 	pins     toolpin.Registry
 	quota    *quota.Tracker
 	activity *inflight.Tracker
+	authz    *authorization.Engine
 }
 
 // New builds an admin server. An empty token disables authentication; the
@@ -58,6 +60,12 @@ func (a *Server) WithModelActivity(t *inflight.Tracker) *Server {
 	return a
 }
 
+// WithAuthorization enables authenticated agent revoke and restore routes.
+func (a *Server) WithAuthorization(e *authorization.Engine) *Server {
+	a.authz = e
+	return a
+}
+
 // Handler returns the admin HTTP handler.
 func (a *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -70,7 +78,45 @@ func (a *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /mcp/{server}/tools", a.auth(a.listToolPins))
 	mux.HandleFunc("GET /quotas", a.auth(a.listQuotas))
 	mux.HandleFunc("POST /mcp/{server}/tools/{tool}/approve", a.auth(a.approveTool))
+	if a.authz != nil && a.authz.RevocationEnabled() {
+		mux.HandleFunc("POST /agents/{id}/revoke", a.auth(a.revokeAgent))
+		mux.HandleFunc("POST /agents/{id}/restore", a.auth(a.restoreAgent))
+	}
 	return mux
+}
+
+func (a *Server) revokeAgent(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := a.authz.Revoke(r.Context(), id); err != nil {
+		status := http.StatusServiceUnavailable
+		if errors.Is(err, authorization.ErrUnknownAgent) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := a.led.Record(ledger.Event{Type: ledger.AgentRevoked, AgentID: id, Status: "revoked"}); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "agent revoked but audit write failed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "revoked"})
+}
+
+func (a *Server) restoreAgent(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := a.authz.Restore(r.Context(), id); err != nil {
+		status := http.StatusServiceUnavailable
+		if errors.Is(err, authorization.ErrUnknownAgent) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := a.led.Record(ledger.Event{Type: ledger.AgentRestored, AgentID: id, Status: "restored"}); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "agent restored but audit write failed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "active"})
 }
 
 func (a *Server) auth(h http.HandlerFunc) http.HandlerFunc {

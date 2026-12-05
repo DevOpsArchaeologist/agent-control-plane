@@ -26,7 +26,7 @@ func TestPropertyRunBelongsToOneUser(t *testing.T) {
 		if err != nil || e.UserID != owner {
 			t.Fatalf("first call: entry %+v err %v", e, err)
 		}
-		if err := g.Delegate("r", "b", 1); err != nil {
+		if err := g.Delegate("r", "a", "b", 1); err != nil {
 			t.Fatal(err)
 		}
 		for i, n := 0, rapid.IntRange(1, 20).Draw(t, "calls"); i < n; i++ {
@@ -60,7 +60,7 @@ func TestMemberIsReadOnly(t *testing.T) {
 		t.Fatal("Member must not create runs")
 	}
 	_, _ = g.Enter(runctx.Context{RunID: "r1", AgentID: "a", UserID: "alice", UserVerified: true})
-	if err := g.Delegate("r1", "b", 1); err != nil {
+	if err := g.Delegate("r1", "a", "b", 1); err != nil {
 		t.Fatal(err)
 	}
 	if e, ok, err := g.Member("r1", "b"); err != nil || !ok || e.Depth != 1 || e.UserID != "alice" {
