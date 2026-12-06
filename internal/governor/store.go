@@ -146,8 +146,8 @@ func (s *redisStore) Get(ctx context.Context, id string) (*run, bool, error) {
 func (s *redisStore) List(ctx context.Context) ([]*run, error) {
 	var out []*run
 	iter := s.client.Scan(ctx, 0, s.prefix+"*", 100).Iterator()
-	for iter.Next(ctx) {
-		raw, err := s.client.Get(ctx, iter.Val()).Bytes()
+	for key := range iter.Vals(ctx) {
+		raw, err := s.client.Get(ctx, key).Bytes()
 		if errors.Is(err, redis.Nil) {
 			continue
 		}

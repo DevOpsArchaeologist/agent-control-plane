@@ -301,8 +301,7 @@ func (t *Tracker) entriesRedis() ([]Entry, error) {
 	defer cancel()
 	var out []Entry
 	iter := t.client.Scan(ctx, 0, quotaPrefix+"*", 100).Iterator()
-	for iter.Next(ctx) {
-		key := iter.Val()
+	for key := range iter.Vals(ctx) {
 		name, scope, _, err := parseQuotaKey(key)
 		if err != nil {
 			return nil, err
