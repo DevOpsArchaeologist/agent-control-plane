@@ -31,6 +31,26 @@ The secret's `AGENTGW_REDIS_URL` value should use `rediss://` for TLS, for
 example `rediss://user:password@redis.example:6379/0`. Run Redis with
 appropriate access controls, persistence, and encryption at rest.
 
+The optional agent metadata catalog uses PostgreSQL as its source of truth.
+It is a catalog only; it does not provision runtime credentials or gateway
+permissions. Scope each gateway instance to one tenant and supply the
+database URL through a Kubernetes Secret:
+
+```yaml
+config:
+  agent_registry:
+    database_url_env: AGENTGW_REGISTRY_DATABASE_URL
+    tenant_id: market-data
+envFrom:
+  - secretRef:
+      name: agentgw-registry
+```
+
+Use a private PostgreSQL endpoint, TLS, backups, and a least-privilege
+database role. Schema migrations run at startup; use a controlled migration
+step before scaling to multiple replicas. See
+[ADR 17](../../docs/adr/0017-persist-agent-registry-in-postgresql.md).
+
 ## How agents connect
 
 Agents call `http://agentgw.agentgw.svc:8080` and sign in with a projected

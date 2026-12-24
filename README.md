@@ -1,5 +1,12 @@
 # agentgw
 
+<p align="center">
+  <img src="website/agentgw-mark.svg" alt="AgentGW mark" width="72">
+  <br>
+  <strong>One run. Every agent.</strong><br>
+  Open-source run-level governance for AI agents
+</p>
+
 [![CI](https://github.com/DevOpsArchaeologist/agent-control-plane/actions/workflows/ci.yml/badge.svg)](https://github.com/DevOpsArchaeologist/agent-control-plane/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
@@ -198,6 +205,39 @@ the parent chain. They continue to work with the legacy static controls, but
 are denied when Rego authorization or revocation is enabled because the
 gateway cannot safely reconstruct their authority chain. Allow those runs to
 expire before enabling the new controls on a shared Redis deployment.
+
+### Agent metadata catalog
+
+The optional PostgreSQL-backed catalog stores tenant-scoped agent metadata
+for operator inventory and search. It is separate from runtime agent
+authentication: registering a catalog record does not create credentials,
+enable a gateway identity, or grant permissions. Runtime identities and
+enforcement remain configured in YAML.
+
+Enable the catalog for one tenant per gateway instance:
+
+```yaml
+agent_registry:
+  database_url_env: AGENTGW_REGISTRY_DATABASE_URL
+  tenant_id: market-data
+```
+
+Set `AGENTGW_REGISTRY_DATABASE_URL` through a secret, use TLS and a least-
+privilege database role, and keep PostgreSQL on a private network. The
+application applies versioned schema migrations at startup. The authenticated
+admin API provides:
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/registry/agents` | List/search the configured tenant's catalog (`q`, `status`, `limit`, `offset`). |
+| `POST` | `/registry/agents` | Create catalog metadata. The tenant is always taken from server configuration. |
+| `GET` | `/registry/agents/{id}` | Read one catalog record in that tenant. |
+| `PATCH` | `/registry/agents/{id}` | Update metadata or archive/restore the catalog record. |
+
+Writes and their audit records are committed together. The catalog is not yet a
+multi-user RBAC interface; the existing admin bearer token is the operator
+identity. See [ADR 17](docs/adr/0017-persist-agent-registry-in-postgresql.md)
+for the storage decision and rollout constraints.
 
 ## How it compares
 

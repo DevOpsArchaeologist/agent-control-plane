@@ -24,6 +24,7 @@ import (
 	"agentgw/internal/governor"
 	"agentgw/internal/ledger"
 	"agentgw/internal/otlp"
+	"agentgw/internal/registry"
 	"agentgw/internal/router"
 	"agentgw/internal/runctx"
 
@@ -83,6 +84,25 @@ func run() error {
 		}()
 	}
 
+	var agentRegistry *registry.PostgresStore
+	if cfg.AgentRegistry.DatabaseURLEnv != "" {
+		dsn := os.Getenv(cfg.AgentRegistry.DatabaseURLEnv)
+		if dsn == "" {
+			return fmt.Errorf("agent_registry.database_url_env %q is empty", cfg.AgentRegistry.DatabaseURLEnv)
+		}
+		dbCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		agentRegistry, err = registry.OpenPostgres(dbCtx, dsn)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("initialize agent registry: %w", err)
+		}
+		defer func() {
+			if err := agentRegistry.Close(); err != nil {
+				log.Warn("agent registry close", "err", err)
+			}
+		}()
+	}
+
 	var sink ledger.Sink = &ledger.StdoutSink{}
 	if p := cfg.Ledger.Path; p != "" && p != "stdout" {
 		if sink, err = ledger.NewFileSink(p); err != nil {
@@ -136,6 +156,9 @@ func run() error {
 	adminServer := admin.New(gov, led, token).WithToolPins(gwServer.ToolPins()).
 		WithQuotas(gwServer.Quotas()).WithModelActivity(gwServer.ModelActivity()).
 		WithAuthorization(gwServer.Authorization())
+	if agentRegistry != nil {
+		adminServer.WithRegistry(agentRegistry, cfg.AgentRegistry.TenantID)
+	}
 	adm := &http.Server{
 		Addr:              cfg.AdminListen,
 		Handler:           adminServer.Handler(),

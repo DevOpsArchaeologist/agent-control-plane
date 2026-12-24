@@ -68,6 +68,14 @@ type Config struct {
 	Authorization AuthorizationConfig `yaml:"authorization"`
 	// Alerts report spending as it crosses fractions of a limit.
 	Alerts Alerts `yaml:"alerts"`
+	// AgentRegistry enables the tenant-scoped operator metadata catalog.
+	AgentRegistry AgentRegistryConfig `yaml:"agent_registry"`
+}
+
+// AgentRegistryConfig configures the optional PostgreSQL-backed catalog.
+type AgentRegistryConfig struct {
+	DatabaseURLEnv string `yaml:"database_url_env"`
+	TenantID       string `yaml:"tenant_id"`
 }
 
 // AuthorizationConfig enables request-time authorization with a local
@@ -638,6 +646,12 @@ func (c *Config) validate() error {
 	if c.State.Redis != nil && c.State.Redis.URLEnv == "" {
 		return fmt.Errorf("state.redis.url_env is required when Redis state is configured")
 	}
+	if c.AgentRegistry.DatabaseURLEnv != "" && !registryTenantID.MatchString(c.AgentRegistry.TenantID) {
+		return fmt.Errorf("agent_registry.tenant_id must be a valid 1-128 character identifier when database_url_env is configured")
+	}
+	if c.AgentRegistry.DatabaseURLEnv == "" && c.AgentRegistry.TenantID != "" {
+		return fmt.Errorf("agent_registry.database_url_env is required when tenant_id is configured")
+	}
 	if c.Loop.Action != "halt" && c.Loop.Action != "warn" {
 		return fmt.Errorf("loop_detection.action must be halt or warn, got %q", c.Loop.Action)
 	}
@@ -908,6 +922,7 @@ func secureURL(raw string) error {
 }
 
 var pinHash = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+var registryTenantID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 func validatePinning(server string, p ToolPinning) error {
 	switch p.Mode {

@@ -20,18 +20,21 @@ import (
 	"agentgw/internal/inflight"
 	"agentgw/internal/ledger"
 	"agentgw/internal/quota"
+	"agentgw/internal/registry"
 	"agentgw/internal/toolpin"
 )
 
 // Server is the admin API.
 type Server struct {
-	gov      *governor.Governor
-	led      *ledger.Ledger
-	token    string
-	pins     toolpin.Registry
-	quota    *quota.Tracker
-	activity *inflight.Tracker
-	authz    *authorization.Engine
+	gov       *governor.Governor
+	led       *ledger.Ledger
+	token     string
+	pins      toolpin.Registry
+	quota     *quota.Tracker
+	activity  *inflight.Tracker
+	authz     *authorization.Engine
+	registry  registry.Store
+	regTenant string
 }
 
 // New builds an admin server. An empty token disables authentication; the
@@ -66,6 +69,13 @@ func (a *Server) WithAuthorization(e *authorization.Engine) *Server {
 	return a
 }
 
+// WithRegistry enables the tenant-scoped agent metadata catalog.
+func (a *Server) WithRegistry(store registry.Store, tenantID string) *Server {
+	a.registry = store
+	a.regTenant = tenantID
+	return a
+}
+
 // Handler returns the admin HTTP handler.
 func (a *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -81,6 +91,12 @@ func (a *Server) Handler() http.Handler {
 	if a.authz != nil && a.authz.RevocationEnabled() {
 		mux.HandleFunc("POST /agents/{id}/revoke", a.auth(a.revokeAgent))
 		mux.HandleFunc("POST /agents/{id}/restore", a.auth(a.restoreAgent))
+	}
+	if a.registry != nil {
+		mux.HandleFunc("GET /registry/agents", a.auth(a.listRegistryAgents))
+		mux.HandleFunc("POST /registry/agents", a.auth(a.createRegistryAgent))
+		mux.HandleFunc("GET /registry/agents/{id}", a.auth(a.getRegistryAgent))
+		mux.HandleFunc("PATCH /registry/agents/{id}", a.auth(a.updateRegistryAgent))
 	}
 	return mux
 }
