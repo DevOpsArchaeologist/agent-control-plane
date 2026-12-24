@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="630" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#07111F"/>
+      <stop offset="1" stop-color="#102B4A"/>
+    </linearGradient>
+    <linearGradient id="route" x1="790" y1="130" x2="1110" y2="500" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6F9BFF"/>
+      <stop offset="1" stop-color="#56D7B5"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" rx="28" fill="url(#bg)"/>
+  <g opacity=".15" stroke="#87A7D4">
+    <path d="M0 126h1200M0 252h1200M0 378h1200M0 504h1200"/>
+    <path d="M150 0v630M300 0v630M450 0v630M600 0v630M750 0v630M900 0v630M1050 0v630"/>
+  </g>
+  <g transform="translate(88 98) scale(.42)">
+    <rect width="512" height="512" rx="112" fill="#08111F" stroke="#45638B" stroke-width="10"/>
+    <path d="M112 160h84l60 96-60 96h-84M400 160h-84l-60 96 60 96h84" fill="none" stroke="url(#route)" stroke-linecap="round" stroke-linejoin="round" stroke-width="24"/>
+    <path d="M112 256h288" fill="none" stroke="#E9F1FF" stroke-linecap="round" stroke-width="18" opacity=".8"/>
+    <circle cx="256" cy="256" r="26" fill="#E9F1FF"/>
+  </g>
+  <text x="88" y="390" fill="#F2F6FC" font-family="Arial, Helvetica, sans-serif" font-size="70" font-weight="700" letter-spacing="-2">One run. Every agent.</text>
+  <text x="92" y="450" fill="#B5C5DC" font-family="Arial, Helvetica, sans-serif" font-size="27">Open-source run-level governance for AI agents</text>
+  <text x="92" y="555" fill="#75D7BC" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" letter-spacing="4">AGENTGW  ·  SELF-HOSTED  ·  APACHE-2.0</text>
+  <g fill="none" stroke="url(#route)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M762 216h72l48-48h93l48 48h88"/>
+    <path d="M834 216l48 48h94l48-48"/>
+    <path d="M882 264v100h94"/>
+  </g>
+  <g fill="#0C1A2C" stroke="url(#route)" stroke-width="6">
+    <circle cx="762" cy="216" r="16"/>
+    <circle cx="882" cy="168" r="16"/>
+    <circle cx="975" cy="168" r="16"/>
+    <circle cx="882" cy="264" r="16"/>
+    <circle cx="976" cy="264" r="16"/>
+    <circle cx="1073" cy="216" r="16"/>
+    <circle cx="882" cy="364" r="16"/>
+    <circle cx="976" cy="364" r="16"/>
+  </g>
+</svg>

@@ -3,16 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#08111f">
-  <title>agentgw — AI Agent Gateway & Run-Level Governance</title>
-  <meta name="description" content="Govern AI agents across models, MCP tools and A2A workflows with run-level budgets, policy, loop detection, approvals and audit trails.">
-  <link rel="canonical" href="https://d2rpphzf4cv2ak.cloudfront.net/">
+  <meta name="theme-color" content="#ffffff">
+  <title>agentgw — Run-level governance for AI agents</title>
+  <meta name="description" content="Keep identity, budgets, policy and audit connected across delegated AI agents, model calls and MCP tools. Open-source and self-hosted.">
+  <link rel="canonical" href="https://agentgw.ca/">
   <meta property="og:title" content="agentgw — Govern every AI agent run">
-  <meta property="og:description" content="A Kubernetes-native gateway for budgets, policy, MCP security, human approvals and audit trails.">
+  <meta property="og:description" content="Keep identity, budgets, policy and audit connected across delegated AI agents, model calls and MCP tools. Open-source and self-hosted.">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://d2rpphzf4cv2ak.cloudfront.net/">
-  <meta property="og:image" content="https://devopsarchaeologist.github.io/agentgw/og-image.png">
+  <meta property="og:url" content="https://agentgw.ca/">
+  <meta property="og:image" content="https://agentgw.ca/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://agentgw.ca/og-image.png">
+  <link rel="icon" type="image/svg+xml" href="./agentgw-mark.svg">
   <link rel="stylesheet" href="./styles.css">
   <script src="./sim.js" defer></script>
   <script src="./script.js" defer></script>
@@ -23,10 +27,9 @@
     "name": "agentgw",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Kubernetes, Linux",
-    "description": "Run-level governance for AI agents across models, MCP tools and delegated agents.",
-    "url": "https://d2rpphzf4cv2ak.cloudfront.net/",
-    "license": "https://www.apache.org/licenses/LICENSE-2.0",
-    "offers": {"@type":"Offer","price":"0","priceCurrency":"USD","availability":"https://schema.org/PreOrder"}
+    "description": "Open-source, self-hosted run-level governance across model calls, MCP tools and delegated agents.",
+    "url": "https://agentgw.ca/",
+    "license": "https://www.apache.org/licenses/LICENSE-2.0"
   }
   </script>
 </head>
@@ -35,20 +38,21 @@
   <header class="nav-shell" id="top">
     <nav class="nav container" aria-label="Primary navigation">
       <a class="brand" href="#top" aria-label="agentgw home">
-        <span class="brand-mark" aria-hidden="true">a</span>
+        <img class="brand-mark" src="./agentgw-mark.svg" alt="" aria-hidden="true">
         <span>agentgw</span>
       </a>
       <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links" aria-label="Open navigation">Menu</button>
       <div class="nav-links" id="nav-links">
-        <a href="#platform">Platform</a>
-        <a href="#features">Features</a>
-        <a href="#architecture">Architecture</a>
+        <a href="#platform">How it works</a>
+        <a href="#console">Console demo</a>
+        <a href="#try">Playground</a>
+        <a href="#roadmap">Roadmap</a>
         <a href="#integrations">Integrations</a>
         <a href="https://github.com/DevOpsArchaeologist/agent-control-plane/blob/main/README.md">Docs</a>
       </div>
       <div class="nav-actions">
         <a class="text-link" href="https://github.com/DevOpsArchaeologist/agent-control-plane">GitHub</a>
-        <a class="button button-small" href="#access">Request access</a>
+        <a class="button button-small" href="https://github.com/DevOpsArchaeologist/agent-control-plane#using-it">Get started</a>
       </div>
     </nav>
   </header>
@@ -59,55 +63,212 @@
       <div class="hero-grid container">
         <div class="hero-copy">
           <a class="announcement" href="#features">
-            <span>NEW</span>
-            Agent-aware MCP security is here
+            <span>OPEN SOURCE</span>
+            Run-level governance · Apache-2.0
             <b aria-hidden="true">→</b>
           </a>
-          <div class="eyebrow"><span></span> The control plane for AI agent traffic</div>
-          <h1>Govern every<br><em>AI agent run.</em></h1>
-          <p class="hero-lead">A single Kubernetes-native gateway for models, MCP tools and delegated agents—enforcing budgets, policy and approvals across the entire task.</p>
+          <div class="eyebrow"><span></span> ONE TASK · MANY AGENTS · SHARED CONTROLS</div>
+          <h1>Govern the run,<br><em>not just the call.</em></h1>
+          <p class="hero-lead">AgentGW carries budgets, identity, policy and audit context across model calls, MCP tools and delegated agents—so a hand-off does not reset the guardrails.</p>
           <div class="hero-actions">
-            <a class="button" href="#try">Explore the live simulation <span aria-hidden="true">→</span></a>
-            <a class="button button-secondary" href="#demo">Watch 90-second demo</a>
+            <a class="button" href="#try">Try the browser demo <span aria-hidden="true">→</span></a>
+            <a class="button button-secondary" href="https://github.com/DevOpsArchaeologist/agent-control-plane#using-it">Quick start</a>
           </div>
           <div class="proof-row" aria-label="Platform highlights">
-            <span>OpenAI-compatible</span>
-            <span>Redis-backed state</span>
-            <span>Private preview</span>
+            <span>One shared run budget</span>
+            <span>OpenAI-compatible · MCP · A2A</span>
+            <span>Self-hosted · Apache-2.0</span>
           </div>
         </div>
 
-        <div class="hero-terminal" aria-label="agentgw governed request example">
-          <div class="terminal-bar">
-            <div class="terminal-dots"><span></span><span></span><span></span></div>
-            <span>run_7f3a · governed</span>
+        <div class="hero-run" aria-label="Illustrative run map showing a root agent, delegated agents and an approval-gated tool call">
+          <div class="hero-run-head">
+            <span><i aria-hidden="true"></i> agentgw / run inspector</span>
+            <span class="sample-label">SAMPLE TRACE</span>
           </div>
-          <div class="terminal-body">
-            <div class="request-line"><span class="prompt">$</span> POST /v1/chat/completions</div>
-            <pre><code>{
-  <span class="key">"model"</span>: <span class="string">"nemotron-super-vl"</span>,
-  <span class="key">"run"</span>: <span class="string">"run_7f3a"</span>
-}</code></pre>
-            <div class="policy-grid">
-              <div><span class="status-dot"></span><small>Run budget</small><strong>$1.00 / $1.00</strong></div>
-              <div><span class="status-dot"></span><small>Tool policy</small><strong>default deny</strong></div>
+          <div class="hero-run-summary">
+            <div>
+              <small>SHARED RUN BUDGET</small>
+              <strong>$1.40 <span>/ $2.00</span></strong>
+              <div class="budget-track" aria-hidden="true"><i></i></div>
             </div>
-            <div class="trace">
-              <div><span>01</span><b>model call</b><small>320 ms</small></div>
-              <div><span>02</span><b>mcp/kdbx</b><small>approved</small></div>
-              <div><span>03</span><b>loop check</b><small class="clear">clear</small></div>
+            <div class="run-count"><small>DELEGATED AGENTS</small><strong>03 <span>in one run</span></strong></div>
+          </div>
+          <div class="run-map">
+            <div class="run-node run-root">
+              <span class="run-node-icon">01</span>
+              <span><b>orchestrator</b><small>verified identity · run_7f3a</small></span>
+              <span class="node-state">ROOT</span>
+            </div>
+            <div class="run-connector" aria-hidden="true"><span>delegates with shared run context</span></div>
+            <div class="run-children">
+              <div class="run-node">
+                <span class="run-node-icon">02</span>
+                <span><b>research-agent</b><small>model call · budget tracked</small></span>
+              </div>
+              <div class="run-node">
+                <span class="run-node-icon">03</span>
+                <span><b>billing-agent</b><small>A2A hop · lineage tracked</small></span>
+              </div>
+            </div>
+            <div class="run-event">
+              <span class="event-mark" aria-hidden="true">!</span>
+              <span><small>MCP TOOL · crm/send_invoice</small><b>Waiting for human approval</b></span>
+              <span class="event-state">HELD</span>
             </div>
           </div>
+          <p class="hero-run-note">Illustrative sample trace. No live customer or production data.</p>
         </div>
       </div>
     </section>
 
     <section class="trust-strip" aria-label="Supported infrastructure">
       <div class="container trust-inner">
-        <p>Built for the infrastructure you already run</p>
+        <p>Open protocols. Self-hosted by design.</p>
         <div class="trust-list">
-          <span>Kubernetes</span><span>Redis</span><span>Prometheus</span>
-          <span>OpenTelemetry</span><span>NVIDIA NIM</span><span>vLLM</span>
+          <span>OpenAI-compatible</span><span>MCP</span><span>A2A</span>
+          <span>Docker</span><span>Kubernetes / Helm</span><span>OpenTelemetry</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section console-section" id="console">
+      <div class="container">
+        <div class="console-heading">
+          <div>
+            <p class="kicker">Run-level governance</p>
+            <h2>Keep policy attached<br>through every hand-off.</h2>
+          </div>
+          <p>The gateway checks configured policy at each model, MCP, service and agent boundary. Run budgets and loop limits stay shared as work passes between participating agents.</p>
+        </div>
+
+        <div class="console-grid">
+          <aside class="console-signin" aria-label="AgentGW operator console demo">
+            <div class="console-brand">
+              <img src="./agentgw-mark.svg" alt="" aria-hidden="true">
+              <div><strong>agentgw</strong><span>operator console</span></div>
+            </div>
+            <div class="console-demo">
+              <span class="console-demo-label">BROWSER DEMO · SAMPLE DATA</span>
+              <h3>Try the console</h3>
+              <p>Test a held action and stop a sample run. No account or gateway connection needed.</p>
+              <div class="console-demo-action">
+                <div>
+                  <strong>support-agent</strong>
+                  <span>Refund request · approval required</span>
+                </div>
+                <span class="console-demo-status" data-demo-status="approve">Waiting</span>
+                <button class="button" type="button" data-demo-action="approve">Approve sample call</button>
+              </div>
+              <div class="console-demo-action">
+                <div>
+                  <strong>ads-campaign-agent</strong>
+                  <span>Repeated task · run active</span>
+                </div>
+                <span class="console-demo-status" data-demo-status="halt">Running</span>
+                <button class="button button-secondary" type="button" data-demo-action="halt">Halt sample run</button>
+              </div>
+              <p class="console-demo-message" id="console-demo-message" aria-live="polite">Actions are simulated in this browser and do not affect a live gateway.</p>
+              <button class="console-demo-reset" type="button" data-demo-action="reset">Reset demo</button>
+            </div>
+            <p class="console-self-hosted"><strong>Running your own gateway?</strong> Operator controls are available through authenticated admin APIs. A full sign-in console is planned; this demo is not connected to a deployment.</p>
+          </aside>
+
+          <div class="console-fleet" aria-label="Illustrative governed agent fleet">
+            <div class="fleet-head">
+              <div>
+                <strong>agentgw</strong>
+                <span>Illustrative run · sample events</span>
+              </div>
+              <span class="fleet-live">EXAMPLE RUN</span>
+            </div>
+            <div class="fleet-body">
+              <div class="fleet-map">
+                <div class="fleet-origin">Agent fleet</div>
+                <div class="fleet-lines" aria-hidden="true"></div>
+                <div class="agent-tags">
+                  <span>payments-agent</span>
+                  <span>code-review-agent</span>
+                  <span>sre-oncall-agent</span>
+                  <span>ads-campaign-agent</span>
+                  <span>support-agent</span>
+                  <span>fraud-review-agent</span>
+                  <span>data-analyst-agent</span>
+                  <span>recsys-tuning-agent</span>
+                  <span>hr-helpdesk-agent</span>
+                </div>
+              </div>
+              <div class="destination-panel">
+                <div class="destination-head"><strong>Destinations</strong></div>
+                <div class="destination-row"><span>Frontier models</span><b>Model</b></div>
+                <div class="destination-row"><span>Self-hosted models</span><b>Model</b></div>
+                <div class="destination-row"><span>Code &amp; tickets</span><b>MCP</b></div>
+                <div class="destination-row"><span>Infra &amp; data</span><b>MCP</b></div>
+                <div class="destination-row"><span>Peer agents</span><b>A2A</b></div>
+                <div class="destination-row"><span>Document AI</span><b>Service</b></div>
+              </div>
+            </div>
+            <div class="console-checks">
+              <span>Tool pinning</span><span>Budgets &amp; quotas</span>
+              <span>Loop detection</span><span>Human approval</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="console-metrics" aria-label="Run-level governance capabilities">
+          <div><strong>Shared run budgets</strong><span>Limit spend, calls and delegation depth across participating agents.</span></div>
+          <div><strong>Per-call controls</strong><span>Apply configured permissions and guardrails before forwarding.</span></div>
+          <div><strong>Traceable decisions</strong><span>Record calls, policy outcomes and measured cost in the ledger.</span></div>
+        </div>
+
+        <div class="incident-layout">
+          <div class="incident-heading">
+            <p class="kicker">Example policy decisions</p>
+            <h3>Guardrails at<br>every hand-off.</h3>
+            <p class="incident-explainer">Illustrative cases only. What is allowed or stopped depends on the policies and checks configured for your gateway.</p>
+          </div>
+          <div class="incident-feed" aria-label="Illustrative gateway decisions">
+            <div class="incident-feed-head"><span>Illustrative scenarios</span><span>NOT LIVE</span></div>
+            <article>
+              <div class="incident-icon denied">!</div>
+              <div><strong>fraud-review-agent <em>Denied</em></strong><p>Requested a direct chargeback action from payments-agent</p><span>Peer is not on the configured allowlist.</span></div>
+            </article>
+            <article>
+              <div class="incident-icon blocked">×</div>
+              <div><strong>data-analyst-agent <em>Blocked</em></strong><p>A tool argument contains a destructive SQL string</p><span>A configured guardrail rejects it before forwarding.</span></div>
+            </article>
+            <article>
+              <div class="incident-icon masked">•••</div>
+              <div><strong>support-agent <em>Masked</em></strong><p>A customer message contains payment and contact details</p><span>Configured PII checks mask matching data before the model call.</span></div>
+            </article>
+            <article>
+              <div class="incident-icon halted">↻</div>
+              <div><strong>ads-campaign-agent <em>Run halted</em></strong><p>A delegated task repeats the same call</p><span>The run stops when it reaches its configured loop limit.</span></div>
+            </article>
+            <article>
+              <div class="incident-icon blocked">×</div>
+              <div><strong>code-review-agent <em>Blocked</em></strong><p>Untrusted PR text asks the agent to bypass review</p><span>A configured prompt-injection check rejects the request.</span></div>
+            </article>
+          </div>
+        </div>
+        <p class="console-note">This fleet and its events are illustrative, not production traffic. The browser controls are local simulations; the gateway exposes supported operator actions through its authenticated admin API, not a hosted run-inspection console.</p>
+      </div>
+    </section>
+
+    <section class="section stops-section" id="stops">
+      <div class="container">
+        <div class="stops-heading">
+          <p class="kicker">What it stops before it costs you</p>
+          <h2>Governance that travels<br>with the whole task.</h2>
+          <p>Each run on the gateway holds no matter which framework, model or agent made the call.</p>
+        </div>
+        <div class="stops-grid">
+          <article><span>01</span><h3>Runaway spend</h3><p>Give a task $2 and 40 tool calls. The budget holds across every delegated agent, and the call that would go over is refused.</p></article>
+          <article><span>02</span><h3>Agents stuck in a loop</h3><p>Agents passing the same work back and forth, or one tool called again and again: repeat detection halts the entire run.</p></article>
+          <article><span>03</span><h3>Actions nobody signed off</h3><p>Refunds, emails and writes wait for a person. Approvals are single-use, and retries return the stored result instead of running twice.</p></article>
+          <article><span>04</span><h3>Injected instructions and leaks</h3><p>Prompt injection in prompts and tool results, secrets in output and destructive SQL in tool arguments are blocked or masked.</p></article>
+          <article><span>05</span><h3>Poisoned MCP tools</h3><p>Every tool definition is fingerprinted. Quiet description changes hide the tool until an operator reviews it.</p></article>
+          <article><span>06</span><h3>No way to pull the plug</h3><p>Halt one run or revoke an agent and its delegated work from the console. Every call, cost and decision stays in the ledger.</p></article>
         </div>
       </div>
     </section>
@@ -117,7 +278,7 @@
         <div class="section-heading split-heading">
           <div>
             <p class="kicker">One unit of control</p>
-            <h2>Control the task,<br>not only the request.</h2>
+            <h2>A run spans agents.<br>Controls should too.</h2>
           </div>
           <p>Agent traffic crosses many models and tools. agentgw keeps identity, budgets and policy attached to every step in the run.</p>
         </div>
@@ -148,8 +309,8 @@
       <div class="container">
         <div class="feature-heading">
           <div>
-            <p class="kicker">Complete agent gateway</p>
-            <h2>Every layer of agent<br>traffic, covered.</h2>
+            <p class="kicker">Runtime enforcement</p>
+            <h2>What the gateway<br>enforces today.</h2>
           </div>
           <p>Start in audit-only mode, verify intended behavior, then enforce policy in front of models and tools.</p>
         </div>
@@ -161,6 +322,45 @@
           <article><span>05</span><div><h3>Identity</h3><p>JWT, Kubernetes service accounts, Cognito, API keys and verified end-user identity propagation.</p></div></article>
           <article><span>06</span><div><h3>Reliability</h3><p>Redis-backed state, pod affinity for KV-cache reuse, backend cooldown and fail-open route policies.</p></div></article>
         </div>
+      </div>
+    </section>
+
+    <section class="section section-light" id="roadmap">
+      <div class="container">
+        <div class="roadmap-heading">
+          <div>
+            <p class="kicker">Product roadmap · honest status</p>
+            <h2>Building the<br>control plane in layers.</h2>
+          </div>
+          <p>Core gateway enforcement is implemented in the open-source project. Enterprise control-plane capabilities are being added in sequenced, testable slices—not represented by the browser demo.</p>
+        </div>
+        <div class="roadmap-grid">
+          <article class="roadmap-card">
+            <div class="roadmap-card-head"><span class="roadmap-phase">01 · Now</span><span class="roadmap-state roadmap-live">Implemented</span></div>
+            <h3>Governed gateway</h3>
+            <p>Run budgets, delegation limits, static and Rego authorization, MCP/A2A controls, approvals, guardrails, and operational telemetry are enforced by the gateway.</p>
+            <a href="https://github.com/DevOpsArchaeologist/agent-control-plane/blob/main/README.md#what-it-enforces">Explore the implementation <span aria-hidden="true">→</span></a>
+          </article>
+          <article class="roadmap-card">
+            <div class="roadmap-card-head"><span class="roadmap-phase">02 · Active</span><span class="roadmap-state roadmap-progress">Partial</span></div>
+            <h3>Agent registry foundation</h3>
+            <p>A tenant-scoped PostgreSQL catalog now supports authenticated CRUD, search, and write-audit APIs. Runtime identity and permissions remain configured in YAML.</p>
+            <a href="https://github.com/DevOpsArchaeologist/agent-control-plane/blob/main/docs/adr/0017-persist-agent-registry-in-postgresql.md">Read the architecture decision <span aria-hidden="true">→</span></a>
+          </article>
+          <article class="roadmap-card">
+            <div class="roadmap-card-head"><span class="roadmap-phase">03 · Next</span><span class="roadmap-state roadmap-planned">Planned</span></div>
+            <h3>Managed policy lifecycle</h3>
+            <p>Draft, validate, simulate, publish, version, and roll back authorization policy. Add explicit policy evidence and review workflows behind the existing evaluator.</p>
+            <a href="https://github.com/DevOpsArchaeologist/agent-control-plane/blob/main/README.md">Follow gateway development <span aria-hidden="true">→</span></a>
+          </article>
+          <article class="roadmap-card">
+            <div class="roadmap-card-head"><span class="roadmap-phase">04 · Later</span><span class="roadmap-state roadmap-planned">Planned</span></div>
+            <h3>Verified console and delegation</h3>
+            <p>Run graphs, approval queues, tenant roles, and explicit delegation grants with expiry and revocation—backed by authenticated APIs, not the public demo.</p>
+            <a href="https://github.com/DevOpsArchaeologist/agent-control-plane/blob/main/docs/adr/0005-decide-authorization-in-the-gateway.md">Review the authorization architecture <span aria-hidden="true">→</span></a>
+          </article>
+        </div>
+        <p class="roadmap-note">The interactive run demo is simulated locally in your browser. This public website is not a live admin console, and it does not display production tenant or run data.</p>
       </div>
     </section>
 
@@ -382,7 +582,7 @@
               <div><input type="range" id="sim-depth" min="2" max="6" step="1" value="3"><output for="sim-depth" id="sim-depth-out">3 levels</output></div>
             </div>
             <button class="button" type="submit">Run the task</button>
-            <p class="sim-note" id="sim-note">Simulated in your browser. Decisions, error messages and ledger fields follow the agentgw source. The demo video above runs a real build.</p>
+            <p class="sim-note" id="sim-note">Simulated in your browser. Decisions, error messages and ledger fields follow the agentgw source; this is not a live gateway.</p>
           </form>
 
           <figure class="sim-ledger" aria-labelledby="sim-head">
@@ -429,13 +629,31 @@
 
     <section class="section" id="integrations">
       <div class="container integrations-layout">
-        <div>
-          <p class="kicker">Bring your stack</p>
-          <h2>Gateway, not<br>model lock-in.</h2>
+        <div class="integrations-copy">
+          <p class="kicker">For integration and deployment partners</p>
+          <h2>Open by design.<br>Run-level by default.</h2>
+          <p>Clear protocol boundaries, self-hosted deployment options and a browser demo make it easy to evaluate AgentGW alongside an existing agent stack.</p>
         </div>
-        <div class="integration-chips">
-          <span>NVIDIA NIM</span><span>vLLM</span><span>llm-d</span><span>OpenAI</span>
-          <span>Anthropic</span><span>Bedrock</span><span>MCP</span><span>A2A</span>
+        <div class="integration-paths">
+          <article class="integration-path">
+            <span>01 / TRAFFIC</span>
+            <h3>Keep the client contract</h3>
+            <p>Route OpenAI-compatible model calls, MCP tools, A2A peers and supported AI services through one gateway.</p>
+          </article>
+          <article class="integration-path">
+            <span>02 / DEPLOYMENT</span>
+            <h3>Run in your environment</h3>
+            <p>Start with Docker Compose or Kubernetes Helm. Deployment guides cover EKS and AWS ECS.</p>
+          </article>
+          <article class="integration-path">
+            <span>03 / OPERATIONS</span>
+            <h3>Keep your observability stack</h3>
+            <p>Export Prometheus metrics, ledger events and GenAI spans to the systems your team already operates.</p>
+          </article>
+        </div>
+        <div class="integration-links">
+          <a class="text-arrow" href="#try">Try the browser demo →</a>
+          <a class="text-arrow" href="https://github.com/DevOpsArchaeologist/agent-control-plane/blob/main/CONTRIBUTING.md">Propose an integration →</a>
         </div>
       </div>
     </section>
@@ -446,7 +664,13 @@
           <p class="kicker">Integrate once</p>
           <h2>Keep your agent.<br>Change the gateway.</h2>
           <p>Use the OpenAI-compatible SDK, point it at agentgw and attach a run ID. Tool and peer calls follow the same run context.</p>
-          <a class="text-arrow" href="https://github.com/DevOpsArchaeologist/agent-control-plane/blob/main/README.md">Read the integration guide →</a>
+          <ul class="integration-endpoints" aria-label="AgentGW endpoint types">
+            <li><b>Chat models</b><code>/v1/chat/completions</code></li>
+            <li><b>MCP tools</b><code>/mcp/&lt;server&gt;</code></li>
+            <li><b>Other agents</b><code>/a2a/&lt;peer&gt;</code></li>
+            <li><b>AI services</b><code>/services/&lt;name&gt;/&lt;path&gt;</code></li>
+          </ul>
+          <a class="text-arrow" href="https://github.com/DevOpsArchaeologist/agent-control-plane/blob/main/README.md#using-it">Read the integration guide →</a>
         </div>
         <div class="code-window">
           <div class="code-tabs" role="tablist" aria-label="SDK examples">
@@ -474,14 +698,14 @@ response = client.chat.completions.create(
     <section class="section" id="demo">
       <div class="container video-layout">
         <div>
-          <p class="kicker">90-second walkthrough</p>
-          <h2>See governed agent traffic in motion.</h2>
-          <p>The recorded build uses stand-in model, document-AI and tool services. It demonstrates real gateway decisions; it is not a hosted GPU endpoint.</p>
+          <p class="kicker">Runnable local demo</p>
+          <h2>Test the gateway with stand-in services.</h2>
+          <p>Follow the guide to run a real AgentGW build locally against sample model, document-AI and tool services. No hosted GPU endpoint is implied.</p>
         </div>
         <a class="video-card" href="https://github.com/DevOpsArchaeologist/agent-control-plane/blob/main/demo/README.md">
-          <span class="play" aria-hidden="true">▶</span>
-          <span>Open the demo guide</span>
-          <small>Real agentgw build · stand-in services</small>
+          <span class="play" aria-hidden="true">↗</span>
+          <span>Run the local demo</span>
+          <small>Real gateway build · stand-in services</small>
         </a>
       </div>
     </section>
@@ -489,11 +713,11 @@ response = client.chat.completions.create(
     <section class="access" id="access">
       <div class="container access-inner">
         <div>
-          <p class="kicker">Private preview</p>
-          <h2>Bring governed agents to production.</h2>
-          <p>Design partners: EKS, NVIDIA NIM, vLLM and MCP workflows.</p>
+          <p class="kicker">Open source · Apache-2.0</p>
+          <h2>Run it where your agents run.</h2>
+          <p>Start with Docker Compose or Helm. Keep your models, tools and deployment under your control.</p>
         </div>
-        <a class="button button-light" href="https://github.com/DevOpsArchaeologist/agent-control-plane/issues/new">Request early access</a>
+        <a class="button button-light" href="https://github.com/DevOpsArchaeologist/agent-control-plane#using-it">Get started on GitHub</a>
       </div>
     </section>
   </main>
@@ -501,13 +725,17 @@ response = client.chat.completions.create(
   <footer id="docs">
     <div class="container footer-grid">
       <div>
-        <a class="brand brand-footer" href="#top"><span class="brand-mark" aria-hidden="true">a</span><span>agentgw</span></a>
-        <p>Agent governance for Kubernetes.</p>
-        <a class="footer-status" href="https://github.com/DevOpsArchaeologist/agent-control-plane/actions"><span></span> CI status</a>
+        <a class="brand brand-footer" href="#top"><img class="brand-mark" src="./agentgw-mark.svg" alt="" aria-hidden="true"><span>agentgw</span></a>
+        <p>Open-source governance for AI agent runs.</p>
+        <a class="footer-status" href="https://github.com/DevOpsArchaeologist/agent-control-plane/actions">View CI workflows</a>
       </div>
-      <div><h3>Product</h3><a href="#features">Features</a><a href="#architecture">Architecture</a><a href="#try">Demo</a></div>
+      <div><h3>Product</h3><a href="#features">Features</a><a href="#roadmap">Roadmap</a><a href="#architecture">Architecture</a><a href="#try">Demo</a></div>
       <div><h3>Resources</h3><a href="https://github.com/DevOpsArchaeologist/agent-control-plane/blob/main/README.md">Documentation</a><a href="https://github.com/DevOpsArchaeologist/agent-control-plane">Source</a><a href="https://github.com/DevOpsArchaeologist/agent-control-plane/blob/main/docs/COMPARISON.md">Comparison</a></div>
       <div><h3>Project</h3><a href="https://github.com/DevOpsArchaeologist/agent-control-plane/blob/main/CONTRIBUTING.md">Contributing</a><a href="https://github.com/DevOpsArchaeologist/agent-control-plane/blob/main/SECURITY.md">Security</a><a href="https://github.com/DevOpsArchaeologist/agent-control-plane/blob/main/LICENSE">License</a></div>
+    </div>
+    <div class="container footer-legal">
+      <p>© 2026 Asis Sethi. agentgw and the agentgw logo are trademarks of Asis Sethi.</p>
+      <p>Code under the Apache License 2.0 · Runs on Kubernetes, AWS ECS or any Docker host</p>
     </div>
   </footer>
 </body>
