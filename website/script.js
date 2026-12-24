@@ -222,6 +222,50 @@ document.querySelector(".nav-toggle")?.addEventListener("click", (event) => {
   document.querySelector(".nav-links")?.classList.toggle("open", !expanded);
 });
 
+document.querySelectorAll(".nav-links a").forEach((link) => {
+  link.addEventListener("click", () => {
+    const button = document.querySelector(".nav-toggle");
+    button?.setAttribute("aria-expanded", "false");
+    document.querySelector(".nav-links")?.classList.remove("open");
+  });
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  const button = document.querySelector(".nav-toggle");
+  button?.setAttribute("aria-expanded", "false");
+  document.querySelector(".nav-links")?.classList.remove("open");
+});
+
+const consoleDemo = document.querySelector(".console-demo");
+consoleDemo?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-demo-action]");
+  if (!button) return;
+
+  const action = button.dataset.demoAction;
+  const message = document.querySelector("#console-demo-message");
+  if (action === "reset") {
+    for (const [name, label] of [["approve", "Waiting"], ["halt", "Running"]]) {
+      const status = consoleDemo.querySelector(`[data-demo-status="${name}"]`);
+      const actionButton = consoleDemo.querySelector(`[data-demo-action="${name}"]`);
+      status.textContent = label;
+      status.classList.remove("is-complete");
+      actionButton.disabled = false;
+      actionButton.textContent = name === "approve" ? "Approve sample call" : "Halt sample run";
+    }
+    message.textContent = "Demo reset. Actions are simulated in this browser and do not affect a live gateway.";
+    return;
+  }
+
+  const status = consoleDemo.querySelector(`[data-demo-status="${action}"]`);
+  const result = action === "approve" ? "Approved · demo" : "Halted · demo";
+  status.textContent = result;
+  status.classList.add("is-complete");
+  button.disabled = true;
+  button.textContent = action === "approve" ? "Approved" : "Run halted";
+  message.textContent = `${result}. No live gateway was contacted.`;
+});
+
 const codeExamples = {
   python: `<span class="code-comment"># Use the OpenAI SDK with agentgw</span>
 <span class="code-key">from</span> openai <span class="code-key">import</span> OpenAI
