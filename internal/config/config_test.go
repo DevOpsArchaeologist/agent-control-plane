@@ -41,17 +41,41 @@ models:
 
 func TestValidation(t *testing.T) {
 	cases := map[string]string{
-		"api_key_env required":          `agents: [{id: a}]`,
-		"needs backends":                `{auth: {mode: header}, models: [{name: m}]}`,
-		"not a configured":              `{auth: {mode: header}, models: [{name: m, backends: [x], fallback: nope}]}`,
-		"duplicate agent":               `{auth: {mode: header}, agents: [{id: a}, {id: a}]}`,
-		"invalid duration":              `{auth: {mode: header}, run_idle_ttl: soon}`,
-		"run_idle_ttl must be positive": `{auth: {mode: header}, run_idle_ttl: -1m}`,
+		"api_key_env required":                        `agents: [{id: a}]`,
+		"needs backends":                              `{auth: {mode: header}, models: [{name: m}]}`,
+		"not a configured":                            `{auth: {mode: header}, models: [{name: m, backends: [x], fallback: nope}]}`,
+		"duplicate agent":                             `{auth: {mode: header}, agents: [{id: a}, {id: a}]}`,
+		"invalid duration":                            `{auth: {mode: header}, run_idle_ttl: soon}`,
+		"run_idle_ttl must be positive":               `{auth: {mode: header}, run_idle_ttl: -1m}`,
+		"agent_registry.tenant_id must be a valid":    `{auth: {mode: header}, agent_registry: {database_url_env: DB_URL, tenant_id: "bad tenant"}}`,
+		"agent_registry.database_url_env is required": `{auth: {mode: header}, agent_registry: {tenant_id: tenant-a}}`,
 	}
 	for want, y := range cases {
 		if _, err := Parse([]byte(y)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: got %v", want, err)
 		}
+	}
+}
+
+func TestAgentRegistryRequiresTenant(t *testing.T) {
+	_, err := Parse([]byte(`{auth: {mode: header}, agent_registry: {database_url_env: DB_URL}}`))
+	if err == nil || !strings.Contains(err.Error(), "agent_registry.tenant_id must be a valid") {
+		t.Fatalf("missing registry tenant should fail validation, got %v", err)
+	}
+}
+
+func TestAgentRegistryConfig(t *testing.T) {
+	c, err := Parse([]byte(`
+auth: {mode: header}
+agent_registry:
+  database_url_env: AGENTGW_REGISTRY_DATABASE_URL
+  tenant_id: tenant-a
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AgentRegistry.DatabaseURLEnv != "AGENTGW_REGISTRY_DATABASE_URL" || c.AgentRegistry.TenantID != "tenant-a" {
+		t.Fatalf("registry config: %+v", c.AgentRegistry)
 	}
 }
 
